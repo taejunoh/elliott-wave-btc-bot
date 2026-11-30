@@ -1,0 +1,112 @@
+{
+ "kind": "ewbot-gtrend-count",
+ "window": {
+  "start": "2017-01-01",
+  "end": "2024-01-01",
+  "months": 84
+ },
+ "data": {
+  "first_ts": 1483228800,
+  "last_ts": 1704063600,
+  "rows": 61301,
+  "missing_hours": 43,
+  "max_missing_hours": 300,
+  "sha256": "a3e2f0863a4a7bbd69f2afef5ac29818a859907dc7a3dcad5d468b67dcfe270c"
+ },
+ "code": {
+  "config.py": "f49fcd5801db8cba4a2ceafd8b7b94e3a3032c7f56b047ec991d65ce3e58fd6c",
+  "rules.py": "0f530b80a19f93e668706192d62112e8b7b979f682e26132e587778676461bbc",
+  "engine.py": "ff059e04cc76212caca598cc858b2e75cb4d25bd696d3eb42bf5988d705e3053"
+ },
+ "a_modules": {
+  "config.py": "1fb105a86839059e35bdf11024c45fe8519975282e24dee60d02ea0926bbcdc9",
+  "types.py": "267a8ebb4cb4a593332ae4583735d573c8239c15c9752e858971d73f2bcd1519",
+  "indicators.py": "fb46d724726603c17a9f9a542f7fab0165c6fe54033387bb5bfbab4f6916b962",
+  "data/candles.py": "ff547f14e5f269348682b645289ec508ef34871c0b43abe105610329ed492260",
+  "data/coinbase_history.py": "9e582a4f6550d7c57b61bf885412905f44d14e190b8c501e0bbf5468922905ed",
+  "execution/costs.py": "311281f7ba5b4e0e56c696ae2625fef6d7cd7d5e2fb609a6917b6bb97bfe1fa8",
+  "risk/sizing.py": "3490783132411180cf43b0e908abd7e92aa2ee0c15b134cfee413660bf67a7e5",
+  "backtest/metrics.py": "36cd6b7c2969f7136d4daa9f320dc3cd908cc109d34b6007f50b21270b281f84",
+  "backtest/benchmarks.py": "ff19ccb025577083ec743772170b7b848b71759cc51ace51806c4765d78080c5",
+  "backtest/walkforward.py": "5305f2e47ce40c260094de4e37b635bd07be5b5c3420d39e3a82100bc8d9b564"
+ },
+ "capital": 1e+60,
+ "candidates": [
+  {
+   "n": 20,
+   "exit_bars": 10,
+   "entries": 411,
+   "monthly": 4.892857142857143,
+   "by_year": {
+    "2017": 49,
+    "2018": 58,
+    "2019": 63,
+    "2020": 55,
+    "2021": 63,
+    "2022": 61,
+    "2023": 62
+   },
+   "skipped": 0
+  },
+  {
+   "n": 40,
+   "exit_bars": 20,
+   "entries": 229,
+   "monthly": 2.7261904761904763,
+   "by_year": {
+    "2017": 27,
+    "2018": 31,
+    "2019": 36,
+    "2020": 31,
+    "2021": 36,
+    "2022": 37,
+    "2023": 31
+   },
+   "skipped": 0
+  },
+  {
+   "n": 55,
+   "exit_bars": 27,
+   "entries": 190,
+   "monthly": 2.261904761904762,
+   "by_year": {
+    "2017": 22,
+    "2018": 24,
+    "2019": 33,
+    "2020": 25,
+    "2021": 31,
+    "2022": 29,
+    "2023": 26
+   },
+   "skipped": 0
+  },
+  {
+   "n": 100,
+   "exit_bars": 50,
+   "entries": 110,
+   "monthly": 1.3095238095238095,
+   "by_year": {
+    "2017": 10,
+    "2018": 16,
+    "2019": 20,
+    "2020": 11,
+    "2021": 14,
+    "2022": 22,
+    "2023": 17
+   },
+   "skipped": 0
+  }
+ ],
+ "threshold_entries": 84,
+ "threshold_monthly": 1.0,
+ "median_entries": 209.5,
+ "median_monthly": 2.494047619047619,
+ "passed": true,
+ "verdict": "PROCEED",
+ "stage2_candidates": [
+  20,
+  40,
+  55,
+  100
+ ]
+}
