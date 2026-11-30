@@ -129,7 +129,7 @@ src/ewbot/gtrend/
   holdout.py   ③ 잠금과 1회 실행 (②를 통과한 뒤 작성)
 tests/gtrend/
 holdout-g.lock
-CLI  ewbot strateg count | walkforward | holdout lock | holdout run
+CLI  ewbot gtrend count | walkforward | holdout lock | holdout run
 ```
 
 - 출발점은 E의 코드다. 브랜치 `docs/strategy-e`의 커밋 `1ef956f`에 있는 `src/ewbot/strate/`(`config.py`, `rules.py`, `engine.py`, `data.py`, `count.py`)와 `tests/strate/`를 `gtrend/`로 복사해 고친다. master에는 `strate/`가 없다. E의 브랜치는 고치지 않는다.
@@ -157,7 +157,7 @@ CLI  ewbot strateg count | walkforward | holdout lock | holdout run
 ### 5.1 ① 횟수 점검 (2017-01-01 ~ 2023-12-31, 84개월)
 - 입력: 4절의 2024년 이전 1시간봉, 후보 4개, 시작 자본 `1e60`, 손실 한도 끔, 기본 비용.
 - 방법: 후보마다 엔진으로 한 번 시뮬레이션해 **체결된 진입**을 진입 시각 기준으로 센다. 한 번에 한 포지션이고 손절과 전환이 경로에 달려 있어서 신호 수만 세면 틀린다.
-- 출력: 후보별 진입 건수, 월평균 건수, 연도별 건수, 캐시의 행 수와 빠진 시간, `config.py`·`rules.py`·`engine.py`의 해시, 판정. `reports/strateg-count.json`에 저장한다.
+- 출력: 후보별 진입 건수, 월평균 건수, 연도별 건수, 캐시의 행 수와 빠진 시간, `config.py`·`rules.py`·`engine.py`의 해시, 판정. `reports/gtrend-count.json`에 저장한다.
 - 계산하지도 출력하지도 않는 것: 수익, R, 승률, 자산 곡선, 청산 사유. `count.py`는 성과 모듈을 import하지 않고, 작업자는 건수만 반환한다. 테스트로 막는다.
 - 합격선: 후보 4개의 진입 건수 **중앙값 ≥ 84건**(월평균 1.0건)이면 통과한다. 미달이면 끝낸다. 예비안은 없다.
 - 후보 정리: 통과하더라도 **84건에 못 미친 후보는 ②에서 뺀다.** 성과가 아니라 건수만 보고 정한다. 중앙값이 84건 이상이면 후보는 2개 이상 남는다.
@@ -179,7 +179,7 @@ CLI  ewbot strateg count | walkforward | holdout lock | holdout run
   3. 표본 외 샤프 > 매수 후 보유의 샤프
   4. 표본 외 Calmar > 매수 후 보유의 Calmar
   5. 최종 후보가 마지막 구간(2023 하반기)에서 뽑힘
-- 출력: 구간별로 고른 후보와 표본 외 지표, 이어 붙인 곡선의 지표, 매수 후 보유의 지표, 최종 후보, 판정. 참고로 롱과 숏을 나눈 건수와 손익, 0계약으로 버린 주문 수를 적는다(판정에 쓰지 않는다). `reports/strateg-walkforward.json`에 저장한다.
+- 출력: 구간별로 고른 후보와 표본 외 지표, 이어 붙인 곡선의 지표, 매수 후 보유의 지표, 최종 후보, 판정. 참고로 롱과 숏을 나눈 건수와 손익, 0계약으로 버린 주문 수를 적는다(판정에 쓰지 않는다). `reports/gtrend-walkforward.json`에 저장한다.
 - 읽지 않는 것: 2024 이후 봉.
 
 ### 5.3 ③ 잠금과 홀드아웃 1회
