@@ -150,6 +150,16 @@ def committed_text(path: Path) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
+def ever_committed(path: Path) -> bool:
+    """True when ``path`` is in git HEAD or in any commit of the repository's history (any branch or ref), also when the file
+    was deleted since. A git failure counts as True: the one-shot guard refuses what it cannot check."""
+    p = Path(path)
+    if committed_text(p) is not None:
+        return True
+    r = _git(p.parent, "log", "--all", "--format=%H", "--", f"./{p.name}")
+    return r.returncode != 0 or bool(r.stdout.strip())
+
+
 def refuse_dirty(anchor: Path, *ignore: str) -> None:
     """Refuse tracked files with uncommitted changes in the working tree that holds ``anchor`` (``ignore``: file names next
     to it that may differ)."""
@@ -209,6 +219,10 @@ def create_lock(
     path, wf_path = Path(lock_path), Path(walkforward_path)
     if path.exists():
         raise HoldoutGError(f"{path} exists: the strategy-G lock is written once")
+    if ever_committed(path):
+        raise HoldoutGError(f"a strategy-G lock was already written once ({path.name} is in this repository's history or "
+                            "in HEAD, even though the file is gone): it is not written again; only the user can decide "
+                            "otherwise")
     refuse_2024(pre2024)
     count_rep, count_sha = load_count_report(count_path)
     check_frozen(count_rep)
@@ -392,6 +406,8 @@ def run_holdout(
     *,
     confirm: bool,
     cache_dir: Path,
+    count_path: Path,
+    walkforward_path: Path,
     lock_path: Path = LOCK_PATH,
     retry: bool = False,
     fetch: Fetch = fetch_1h,
@@ -416,6 +432,9 @@ def run_holdout(
     changed = _code_changes(lock)
     if changed:
         raise HoldoutGError(f"{changed} changed after the lock: refusing")
+    for label, report, key in (("stage-1", Path(count_path), "count_sha256"), ("stage-2", Path(walkforward_path), "walkforward_sha256")):
+        if not report.is_file() or file_sha256(report) != lock[key]:
+            raise HoldoutGError(f"the {label} report {report} is not the one the lock records ({key}): refusing before any fetch")
     refuse_dirty(path)
     refuse_2024(pre2024)
     if bars_sha256(pre2024) != lock["pre2024"]["sha256"]:

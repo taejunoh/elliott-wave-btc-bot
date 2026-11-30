@@ -96,6 +96,8 @@ class FakeFetch:
 
 def run(root: Path, **kw) -> dict:
     kw.setdefault("fetch", FakeFetch())
+    kw.setdefault("count_path", root / "reports" / "gtrend-count.json")
+    kw.setdefault("walkforward_path", root / "reports" / "gtrend-walkforward.json")
     return run_holdout(PRE, confirm=True, cache_dir=root / "cache", lock_path=root / "holdout-g.lock", **kw)
 
 
@@ -139,6 +141,21 @@ def test_the_lock_is_written_once_and_only_on_a_clean_tree(repo):
     create_lock(PRE, now_ts=NOW, **paths(repo))
     with pytest.raises(HoldoutGError, match="written once"):
         create_lock(PRE, now_ts=NOW, **paths(repo))
+
+
+def test_a_lock_that_was_ever_committed_cannot_be_written_again_even_after_it_is_deleted(repo):
+    lock_path = locked(repo)
+    run(repo)  # lock committed, holdout run on it
+    lock_path.unlink()  # deleted, the deletion not committed: HEAD still holds the lock
+    with pytest.raises(HoldoutGError, match="already written once"):
+        create_lock(PRE, now_ts=NOW + 10 * H, **paths(repo))
+    assert not lock_path.exists()
+    git(repo, "add", "-A", ".")
+    git(repo, "commit", "-q", "-m", "delete the lock")  # the deletion committed: only the history still holds it
+    assert git(repo, "status", "--porcelain", "--untracked-files=no").strip() == ""
+    with pytest.raises(HoldoutGError, match="already written once"):
+        create_lock(PRE, now_ts=NOW + 10 * H, **paths(repo))
+    assert not lock_path.exists()
 
 
 def test_the_lock_needs_a_stage_2_that_passed_on_this_stage_1_report_and_these_bars(repo, monkeypatch):
@@ -304,7 +321,8 @@ def test_the_description_of_the_window_is_computed_from_the_closes_before_and_in
 def test_the_holdout_needs_the_confirmation(repo):
     locked(repo)
     with pytest.raises(HoldoutGError, match="confirm=True"):
-        run_holdout(PRE, confirm=False, cache_dir=repo / "cache", lock_path=repo / "holdout-g.lock", fetch=FakeFetch())
+        run_holdout(PRE, confirm=False, cache_dir=repo / "cache", lock_path=repo / "holdout-g.lock", fetch=FakeFetch(),
+                    count_path=paths(repo)["count_path"], walkforward_path=paths(repo)["walkforward_path"])
     assert not (repo / "cache").exists()
 
 
@@ -435,10 +453,25 @@ def test_the_run_refuses_changed_code_a_dirty_tree_other_bars_and_an_uncommitted
         run(repo, fetch=fetch)
     git(repo, "checkout", "--", "README.md")
     with pytest.raises(HoldoutGError, match="not the ones the lock records"):
-        run_holdout(PRE.iloc[1:], confirm=True, cache_dir=repo / "cache", lock_path=lock_path, fetch=fetch)
+        run_holdout(PRE.iloc[1:], confirm=True, cache_dir=repo / "cache", lock_path=lock_path, fetch=fetch,
+                    count_path=paths(repo)["count_path"], walkforward_path=paths(repo)["walkforward_path"])
     lock = json.loads(lock_path.read_text())
     lock["attempts"] = [{"started": "by hand"}]
     lock_path.write_text(json.dumps(lock), encoding="utf-8")
     with pytest.raises(HoldoutGError, match="uncommitted changes"):
         run(repo, fetch=fetch)
     assert fetch.calls == [] and not (repo / "cache").exists()  # every refusal came before the first request
+
+
+def test_the_run_refuses_stage_reports_that_changed_after_the_lock_before_the_first_request(repo):
+    locked(repo)
+    p = paths(repo)
+    for key, name in (("count_path", "stage-1"), ("walkforward_path", "stage-2")):
+        fetch = FakeFetch()
+        original = p[key].read_text(encoding="utf-8")
+        p[key].write_text(original + "\n ", encoding="utf-8")
+        with pytest.raises(HoldoutGError, match=f"{name} report"):
+            run(repo, fetch=fetch)
+        assert fetch.calls == [] and not (repo / "cache").exists()
+        p[key].write_text(original, encoding="utf-8")
+    assert run(repo)["first_run"] is not None  # restored: runs
