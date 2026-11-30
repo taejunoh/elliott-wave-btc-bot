@@ -211,7 +211,10 @@ def walk_forward(df1h: pd.DataFrame, count_report: Mapping[str, Any], count_sha2
     candidates = stage2_candidates(count_report)
     refuse_2024(df1h)
     data_sha = bars_sha256(df1h)
-    if data_sha != count_report.get("data", {}).get("sha256"):
+    data = count_report.get("data")
+    if not isinstance(data, Mapping):
+        raise ResearchError("the stage-1 report does not record its data")
+    if data_sha != data.get("sha256"):
         raise ResearchError("the cached bars before 2024 are not the ones stage 1 counted")
     results = run_candidates(df1h, candidates)
     fold_list = folds()
@@ -259,6 +262,11 @@ def verify_report(rep: Mapping[str, Any]) -> int:
         raise ResearchError("the stage-2 report's verdict does not follow from its numbers")
     if not cond["passed"] or final not in rep.get("candidates", []):
         raise ResearchError("stage 2 did not pass: strategy G ended at the walk-forward")
+    fold = rep["final_from_fold"]
+    folds_ = rep["folds"]
+    if not isinstance(fold, int) or isinstance(fold, bool) or not 0 <= fold < len(folds_) \
+            or not isinstance(folds_[fold], Mapping) or folds_[fold].get("chosen") != final:
+        raise ResearchError("the stage-2 report's final candidate is not its final fold's pick")
     return int(final)
 
 

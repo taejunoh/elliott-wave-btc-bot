@@ -262,6 +262,17 @@ def test_the_walk_forward_refuses_other_bars_a_failed_stage_1_changed_code_and_2
         research.walk_forward(late, rep, "c" * 64)
 
 
+@pytest.mark.parametrize("data", [None, "x", 5, [], ["sha256"]])
+def test_a_count_report_whose_data_is_not_a_mapping_raises_research_error(data):
+    bad = copy.deepcopy(count_report(WALK))
+    bad["data"] = data
+    with pytest.raises(ResearchError, match="not the ones stage 1 counted|data"):
+        research.walk_forward(WALK, bad, "c" * 64)
+    del bad["data"]
+    with pytest.raises(ResearchError):
+        research.walk_forward(WALK, bad, "c" * 64)
+
+
 # ----------------------------------------------------------------------------- reading a stage-2 report back (for the lock)
 
 
@@ -271,6 +282,7 @@ def passing(rep: dict) -> dict:
     out["oos"].update(GOOD)
     out["buy_hold"].update(BH)
     out["final"], out["final_from_fold"] = 40, 9
+    out["folds"][9]["chosen"] = 40
     out["conditions"] = conditions(out["oos"], out["buy_hold"], 9, 10)
     out["verdict"] = PROCEED
     return out
@@ -293,3 +305,18 @@ def test_a_passed_report_gives_its_final_candidate_and_an_inconsistent_or_failed
     with pytest.raises(ResearchError, match="did not pass"):
         research.verify_report(outside)
     assert INITIAL_EQUITY == 10_000.0
+
+
+def test_a_report_whose_final_differs_from_its_fold_s_pick_is_refused(walk_report):
+    good = passing(walk_report)
+    assert research.verify_report(good) == 40
+    other = copy.deepcopy(good)
+    other["final"] = 55  # a stage-2 candidate, but not what fold 10 picked
+    assert 55 in other["candidates"]
+    with pytest.raises(ResearchError, match="final fold.s pick"):
+        research.verify_report(other)
+    stray = copy.deepcopy(good)
+    stray["final_from_fold"] = 99  # no such fold
+    stray["conditions"] = conditions(stray["oos"], stray["buy_hold"], 99, 10)
+    with pytest.raises(ResearchError):
+        research.verify_report(stray)
