@@ -15,7 +15,7 @@ The project was built in three layers. Each layer has to prove itself before the
 | **Strategy D** (Plan 6) | Strategy A's rules one timeframe down (1h waves, 15m breakout trigger) on BTC. | - | Ended at the pre-registered count check before walk-forward: median 3.18 trades/month in 2017–2023, fallback 3.44, bar 4.0; no performance computed ([spec §8](docs/superpowers/specs/2026-11-04-ewbot-plan6-strategy-d-design.md)). |
 | **Strategy E** (Plan 7) | Daily channel-breakout trend following on BTC, without waves, with a −30% drawdown limit. | - | Ended at the pre-registered count check before walk-forward: median 0.435 trades/month in 2017–2023, bar 1.0; no performance computed ([spec §8](docs/superpowers/specs/2026-11-04-ewbot-plan7-strategy-e-design.md)). |
 | **Strategy F** (Plan 8) | Strategy A's rules on 5m waves and a 1m breakout trigger on BTC. | - | Ended at walk-forward: out-of-sample −97.24%, Sharpe −4.85, 1,697 trades, all 10 folds negative; 2024+ never read ([spec §8](docs/superpowers/specs/2026-11-04-ewbot-plan8-strategy-f-design.md)). |
-| **Strategy G** (Plan 9) | Strategy E's channel-breakout rules on 4h bars instead of daily bars on BTC (N = 20, 40, 55, 100 bars), long and short, with the measured 0.114% fee. | Your laptop | In progress: stage 1 (count gate) passed on 2026-11-30 with a median of 2.494 entries/month in 2017–2023 (bar 1.0); stage 2 (walk-forward) passed on 2026-11-30 with out-of-sample +401.63%, max drawdown 28.21%, Sharpe 1.13 and Calmar 1.35 over 203 trades in 2019–2023, against buy-and-hold +1041.68%, 77.22%, 1.05 and 0.81; final N = 100; stage 3 (lock and one-shot 2024+ holdout) awaits the user's approval ([spec §9](docs/superpowers/specs/2026-11-30-ewbot-plan9-strategy-g-design.md)). |
+| **Strategy G** (Plan 9) | Strategy E's channel-breakout rules on 4h bars instead of daily bars on BTC (N = 20, 40, 55, 100 bars), long and short, with the measured 0.114% fee. | Your laptop | Ended at stage 3: stage 1 (count gate) passed on 2026-11-30 with a median of 2.494 entries/month in 2017–2023 (bar 1.0); stage 2 (walk-forward) passed on 2026-11-30 with out-of-sample +401.63%, max drawdown 28.21%, Sharpe 1.13 and Calmar 1.35 over 203 trades in 2019–2023, against buy-and-hold +1041.68%, 77.22%, 1.05 and 0.81; final N = 100; stage 3 (lock and one-shot 2024+ holdout) FAILED on 2026-11-30: on 2024-01-01 to 2026-11-30 the strategy returned +3.32% with max drawdown 30.27% (bar 30%), Sharpe 0.15 and Calmar 0.04 against buy-and-hold +38.33%, 0.47 and 0.21; it hit its 30% loss limit on 2025-04-21 and traded no more; strategy G is ended ([spec §9](docs/superpowers/specs/2026-11-30-ewbot-plan9-strategy-g-design.md)). |
 
 ## Live stages
 
@@ -76,7 +76,7 @@ uv run --group live pytest
   - [Plan 6: strategy D](docs/superpowers/specs/2026-11-04-ewbot-plan6-strategy-d-design.md) (ended)
   - [Plan 7: strategy E](docs/superpowers/specs/2026-11-04-ewbot-plan7-strategy-e-design.md) (ended)
   - [Plan 8: strategy F](docs/superpowers/specs/2026-11-04-ewbot-plan8-strategy-f-design.md) (ended)
-  - [Plan 9: strategy G](docs/superpowers/specs/2026-11-30-ewbot-plan9-strategy-g-design.md) (in progress)
+  - [Plan 9: strategy G](docs/superpowers/specs/2026-11-30-ewbot-plan9-strategy-g-design.md) (ended)
 - Implementation plans: `docs/superpowers/plans/`.
 
 ## Layout
