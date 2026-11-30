@@ -88,6 +88,7 @@ src/ewbot/live/       live runtime (Plan 3): exchange adapter, reconcile, execut
 src/ewbot/stratb/     strategy B (Plan 4): BTC and ETH 15m data, rules, portfolio engine, walk-forward, holdout (B fingerprint)
 src/ewbot/paperb/     strategy B paper trading (Plan 4): runner, ledger adapters, paper-b git sync
 src/ewbot/aeth/       A-ETH (Plan 5a): strategy A on ETH - data guard, stage 1, ETH holdout, paper-aeth runtime and sync
+src/ewbot/gtrend/     strategy G (Plan 9): 4h channel breakout - rules, 1h engine, count gate, walk-forward, lock and one-shot holdout
 deploy/live/          Dockerfile, compose service, deploy.sh, backup.sh and its systemd timer
 tests/                research, paper/ and live/ suites
 holdout.lock          the one-shot holdout result and its frozen parameters
