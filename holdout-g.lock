@@ -90,8 +90,100 @@
         "rows": 25558,
         "missing_hours": 0,
         "sha256": "1f32c8bbfaf122b63ccb0aa9c158bf3d04998177e3bd82a2bada988bc58e806a"
-      }
+      },
+      "completed": "2026-11-30T22:27:01+00:00"
     }
   ],
-  "first_run": null
+  "first_run": {
+    "started": "2026-11-30T22:27:01+00:00",
+    "completed": "2026-11-30T22:27:01+00:00",
+    "start_ts": 1704067200,
+    "end_ts": 1796076000,
+    "last_bar_ts": 1796072400,
+    "data": {
+      "start_ts": 1704067200,
+      "last_bar_ts": 1796072400,
+      "rows": 25558,
+      "missing_hours": 0,
+      "sha256": "1f32c8bbfaf122b63ccb0aa9c158bf3d04998177e3bd82a2bada988bc58e806a"
+    },
+    "n": 100,
+    "base": {
+      "total_return": 0.033154295095775055,
+      "cagr": 0.011242479455120687,
+      "max_dd": 0.3027109344864999,
+      "sharpe": 0.150734851617762,
+      "sortino": 0.21050213585507088,
+      "calmar": 0.03713932393684997,
+      "win_rate": 0.16129032258064516,
+      "avg_r": 0.18825866799865107,
+      "n_trades": 31,
+      "exposure": 0.21367922682630983
+    },
+    "costs_x1_5": {
+      "total_return": 0.008853962017335126,
+      "cagr": 0.0030260255861671616,
+      "max_dd": 0.3040668437113727,
+      "sharpe": 0.09130715065285153,
+      "sortino": 0.12979862471353812,
+      "calmar": 0.009951843315871477,
+      "win_rate": 0.18181818181818182,
+      "avg_r": 0.2098823607114334,
+      "n_trades": 22,
+      "exposure": 0.1603083303987166
+    },
+    "buy_hold": {
+      "total_return": 0.38328516468568585,
+      "cagr": 0.11763336078851919,
+      "max_dd": 0.55824603831808,
+      "sharpe": 0.4717122635064913,
+      "sortino": 0.6649830039839546,
+      "calmar": 0.210719562189698,
+      "win_rate": 1.0,
+      "avg_r": 38.328516468568594,
+      "n_trades": 1,
+      "exposure": 0.9999608717768126
+    },
+    "split_equity": 10331.542950957752,
+    "criteria": {
+      "c1_return_gt_0": true,
+      "c2_max_dd_le_30pct": false,
+      "c3_sharpe_gt_buy_hold": false,
+      "c4_calmar_gt_buy_hold": false,
+      "c5_return_gt_0_costs_x1_5": true,
+      "c6_equity_at_split_gt_start": true,
+      "passed": false
+    },
+    "passed": false,
+    "info": {
+      "window": {
+        "start_ts": 1789948800,
+        "end_ts": 1795305600,
+        "strategy_return": 0.0,
+        "price_change": -0.2596566470723626,
+        "entries": {
+          "long": 0,
+          "short": 0
+        }
+      },
+      "sides": {
+        "long": {
+          "n": 17,
+          "pnl": 2640.2369599613994
+        },
+        "short": {
+          "n": 14,
+          "pnl": -2308.6940090035964
+        }
+      },
+      "entries_by_year": {
+        "2024": 23,
+        "2025": 8
+      },
+      "fees": 531.2488070667777,
+      "funding": 365.6855412922376,
+      "skipped_orders": 0,
+      "halted_ts": 1745233200
+    }
+  }
 }
