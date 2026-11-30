@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from ewbot.cli import build_parser, main
+from ewbot.gtrend import count
 from ewbot.gtrend.config import CANDIDATES, END_TS, START_TS
 from ewbot.gtrend.data import cache_file
 from tests.gtrend.helpers import count_report, flip_path, random_walk
@@ -114,9 +115,10 @@ def test_the_count_writes_the_report_and_prints_the_verdict(tmp_path, monkeypatc
 
     def fake_run(df1h, workers):
         seen["workers"] = workers
-        return {n: {2019: 84} for n in CANDIDATES}
+        return {n: count.CandidateCount({2019: 84}, 0) for n in CANDIDATES}
 
     monkeypatch.setattr("ewbot.gtrend.count.run_count", fake_run)
+    _git_repo(tmp_path)  # the report's folder is in a repository that has never held the report
     out = tmp_path / "reports" / "count.json"
     argv = ["gtrend", "count", "--confirm", "--cache-dir", str(_cache(tmp_path)), "--workers", "3", "--out", str(out)]
     assert main(argv) == 0
@@ -124,6 +126,7 @@ def test_the_count_writes_the_report_and_prints_the_verdict(tmp_path, monkeypatc
     assert rep["verdict"] == "PROCEED" and [r["n"] for r in rep["candidates"]] == [20, 40, 55, 100]
     assert rep["stage2_candidates"] == [20, 40, 55, 100] and set(rep["code"]) == {"config.py", "rules.py", "engine.py"}
     assert seen["workers"] == 3
+    assert [r["skipped"] for r in rep["candidates"]] == [0, 0, 0, 0] and "a_modules" in rep
     printed = capsys.readouterr().out
     assert "N=20 exit=10: 84 entries, 1.00 per month" in printed
     assert "verdict: PROCEED" in printed and f"json: {out}" in printed
@@ -138,12 +141,14 @@ def test_stage_1_does_not_run_a_second_time(tmp_path, monkeypatch, capsys):
 
 
 def test_a_short_cache_is_refused_and_writes_nothing(tmp_path, capsys):
+    _git_repo(tmp_path)
     out = tmp_path / "count.json"
     assert _code(["gtrend", "count", "--confirm", "--cache-dir", str(_cache(tmp_path)), "--out", str(out)]) == 2
     assert "2017-01-01" in capsys.readouterr().err and not out.exists()
 
 
 def test_a_missing_cache_says_so_and_nothing_is_fetched(tmp_path):
+    _git_repo(tmp_path)
     none = tmp_path / "none"
     with pytest.raises(SystemExit, match="1h cache not found"):
         main(["gtrend", "count", "--confirm", "--cache-dir", str(none), "--out", str(tmp_path / "count.json")])
@@ -151,6 +156,7 @@ def test_a_missing_cache_says_so_and_nothing_is_fetched(tmp_path):
 
 
 def test_the_count_runs_engine_workers_under_spawn_with_a_main_guard(tmp_path):
+    _git_repo(tmp_path)
     driver = tmp_path / "driver.py"
     driver.write_text(DRIVER, encoding="utf-8")
     out = tmp_path / "count.json"
@@ -178,6 +184,7 @@ def _stage1(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_the_walk_forward_reads_the_stage_1_report_writes_its_own_and_runs_once(tmp_path, capsys):
+    _git_repo(tmp_path)
     cache, report = _stage1(tmp_path)
     out = tmp_path / "reports" / "gtrend-walkforward.json"
     argv = ["gtrend", "walkforward", "--confirm", "--cache-dir", str(cache), "--count-report", str(report), "--out", str(out)]
@@ -193,6 +200,7 @@ def test_the_walk_forward_reads_the_stage_1_report_writes_its_own_and_runs_once(
 
 
 def test_the_walk_forward_is_refused_without_a_passed_stage_1(tmp_path, capsys):
+    _git_repo(tmp_path)
     cache, report = _stage1(tmp_path)
     out = tmp_path / "wf.json"
     base = ["gtrend", "walkforward", "--confirm", "--cache-dir", str(cache), "--out", str(out)]
@@ -201,6 +209,61 @@ def test_the_walk_forward_is_refused_without_a_passed_stage_1(tmp_path, capsys):
     report.write_text(json.dumps(count_report(WALK, (10, 10, 10, 10))), encoding="utf-8")
     assert _code([*base, "--count-report", str(report)]) == 2
     assert "did not pass" in capsys.readouterr().err and not out.exists()
+
+
+def test_stage_2_refuses_a_count_report_made_on_other_strategy_a_modules(tmp_path, capsys):
+    _git_repo(tmp_path)
+    cache, report = _stage1(tmp_path)
+    rep = count_report(WALK)
+    rep["a_modules"]["risk/sizing.py"] = "0" * 64
+    report.write_text(json.dumps(rep), encoding="utf-8")
+    out = tmp_path / "wf.json"
+    assert _code(["gtrend", "walkforward", "--confirm", "--cache-dir", str(cache), "--count-report", str(report),
+                  "--out", str(out)]) == 2
+    assert "risk/sizing.py" in capsys.readouterr().err and not out.exists()
+
+
+# ----------------------------------------------------------------------------- a stage runs once, also across history
+
+
+def _commit_then_delete(root: Path, rel: str, *, commit_deletion: bool) -> Path:
+    """``rel`` written, force-added and committed, then deleted (the deletion committed or not)."""
+    from tests.gtrend.test_holdout import git
+
+    p = root / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("{}", encoding="utf-8")
+    git(root, "add", "-f", rel)
+    git(root, "commit", "-q", "-m", "record")
+    p.unlink()
+    if commit_deletion:
+        git(root, "add", "-A", ".")
+        git(root, "commit", "-q", "-m", "delete")
+    return p
+
+
+@pytest.mark.parametrize("commit_deletion", [False, True], ids=["deletion-not-committed", "deletion-committed"])
+@pytest.mark.parametrize("stage", ["count", "walkforward"])
+def test_a_stage_whose_report_was_ever_committed_is_refused_before_any_computation(
+        tmp_path, monkeypatch, capsys, stage, commit_deletion):
+    monkeypatch.setattr("ewbot.gtrend.count.run_count", lambda *a, **kw: pytest.fail("stage 1 ran"))
+    monkeypatch.setattr("ewbot.gtrend.research.walk_forward", lambda *a, **kw: pytest.fail("stage 2 ran"))
+    monkeypatch.setattr("ewbot.gtrend.research.load_count_report", lambda *a, **kw: pytest.fail("a report was read"))
+    monkeypatch.setattr("ewbot.cli._g_pre2024", lambda args: pytest.fail("the bars were read"))
+    _git_repo(tmp_path)
+    out = _commit_then_delete(tmp_path, f"reports/gtrend-{stage}.json", commit_deletion=commit_deletion)
+    assert not out.exists()
+    assert _code(["gtrend", stage, "--confirm", "--cache-dir", str(tmp_path / "cache"), "--out", str(out)]) == 2
+    assert "history" in capsys.readouterr().err and not out.exists()
+
+
+@pytest.mark.parametrize("stage", ["count", "walkforward"])
+def test_a_stage_that_git_cannot_check_is_refused(tmp_path, monkeypatch, capsys, stage):
+    monkeypatch.setattr("ewbot.gtrend.count.run_count", lambda *a, **kw: pytest.fail("stage 1 ran"))
+    monkeypatch.setattr("ewbot.gtrend.research.walk_forward", lambda *a, **kw: pytest.fail("stage 2 ran"))
+    out = tmp_path / "reports" / f"gtrend-{stage}.json"  # tmp_path is not a repository
+    assert _code(["gtrend", stage, "--confirm", "--cache-dir", str(tmp_path / "cache"), "--out", str(out)]) == 2
+    assert "history" in capsys.readouterr().err and not out.exists()
 
 
 # ----------------------------------------------------------------------------- stage 3

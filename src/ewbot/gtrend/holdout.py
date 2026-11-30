@@ -25,7 +25,6 @@ and slippage; return > 0 with the costs x 1.5; equity at 2026-09-21 00:00 UTC ab
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import os
 import subprocess
@@ -60,16 +59,20 @@ from ewbot.gtrend.config import (
     scaled_costs,
 )
 from ewbot.gtrend.data import LOCK_KIND, LOCK_VERSION, PRODUCT, bars_sha256, coverage, lock_digest, read_lock, refuse_2024
+from ewbot.gtrend.count import A_MODULES, a_module_hashes, gtrend_hashes  # noqa: F401  (A_MODULES: re-exported)
 from ewbot.gtrend.engine import SimResult, simulate
-from ewbot.gtrend.research import check_frozen, file_sha256, load_count_report, sides, verify_report
+from ewbot.gtrend.research import (
+    check_a_modules,
+    check_frozen,
+    file_sha256,
+    load_count_report,
+    sides,
+    verify_report,
+)
 from ewbot.types import H1
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]  # src/ewbot/gtrend/holdout.py -> repository root
-PACKAGE = Path(__file__).resolve().parents[1]  # src/ewbot
 LOCK_PATH = PROJECT_ROOT / "holdout-g.lock"
-# The strategy-A modules gtrend imports (paths below src/ewbot): the lock records their sha256.
-A_MODULES = ("config.py", "types.py", "indicators.py", "data/candles.py", "data/coinbase_history.py", "execution/costs.py",
-             "risk/sizing.py", "backtest/metrics.py", "backtest/benchmarks.py", "backtest/walkforward.py")
 CHUNK_HOURS = 3000  # one saved chunk = 10 requests of 300 bars
 CRITERIA = (
     "1: total return > 0",
@@ -98,20 +101,6 @@ def _now() -> str:
 
 def g_cache_file(cache_dir: Path) -> Path:
     return Path(cache_dir) / f"{PRODUCT}_1h_g.parquet"
-
-
-def _hashes(root: Path, rels: list[str]) -> dict[str, str]:
-    return {rel: hashlib.sha256((root / rel).read_bytes()).hexdigest() for rel in rels}
-
-
-def gtrend_hashes() -> dict[str, str]:
-    """{file name: sha256} of every *.py of this package (config.py, rules.py and engine.py among them)."""
-    here = Path(__file__).resolve().parent
-    return _hashes(here, sorted(f.name for f in here.glob("*.py")))
-
-
-def a_module_hashes() -> dict[str, str]:
-    return _hashes(PACKAGE, list(A_MODULES))
 
 
 def config_record(n: int) -> dict[str, Any]:
@@ -143,20 +132,31 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
         raise HoldoutGError(f"git is not available: {exc}") from exc
 
 
+def _anchor(path: Path) -> tuple[Path, str]:
+    """(the nearest existing folder above ``path``, ``path`` relative to it): git runs there, also when the folders in
+    between are gone (a report folder that was never created, or was deleted)."""
+    p = Path(os.path.abspath(path))
+    folder, rel = p.parent, [p.name]
+    while not folder.is_dir() and folder != folder.parent:
+        rel.insert(0, folder.name)
+        folder = folder.parent
+    return folder, "/".join(rel)
+
+
 def committed_text(path: Path) -> str | None:
     """``path``'s content in git HEAD of the working tree it is in; None when it is not committed there."""
-    p = Path(path)
-    r = _git(p.parent, "show", f"HEAD:./{p.name}")
+    folder, rel = _anchor(path)
+    r = _git(folder, "show", f"HEAD:./{rel}")
     return r.stdout if r.returncode == 0 else None
 
 
 def ever_committed(path: Path) -> bool:
     """True when ``path`` is in git HEAD or in any commit of the repository's history (any branch or ref), also when the file
     was deleted since. A git failure counts as True: the one-shot guard refuses what it cannot check."""
-    p = Path(path)
-    if committed_text(p) is not None:
+    if committed_text(path) is not None:
         return True
-    r = _git(p.parent, "log", "--all", "--format=%H", "--", f"./{p.name}")
+    folder, rel = _anchor(path)
+    r = _git(folder, "log", "--all", "--format=%H", "--", f"./{rel}")
     return r.returncode != 0 or bool(r.stdout.strip())
 
 
@@ -226,6 +226,7 @@ def create_lock(
     refuse_2024(pre2024)
     count_rep, count_sha = load_count_report(count_path)
     check_frozen(count_rep)
+    check_a_modules(count_rep)
     if not wf_path.is_file():
         raise HoldoutGError(f"{wf_path} not found: stage 2 (`ewbot gtrend walkforward`) comes first")
     try:
@@ -235,6 +236,10 @@ def create_lock(
     n = verify_report(wf)
     if wf.get("count_sha256") != count_sha or wf.get("code") != count_rep["code"]:
         raise HoldoutGError("stage 2 was not run on this stage-1 report: the lock binds the stages to each other")
+    code = gtrend_hashes()
+    if wf.get("gtrend_code") != code:
+        raise HoldoutGError("stage 2 ran on other gtrend code than the lock would record: a gtrend source file changed "
+                            "after stage 2 ran, so its report cannot be locked (report to the user)")
     data_sha = bars_sha256(pre2024)
     if not data_sha == count_rep["data"]["sha256"] == wf.get("data_sha256"):
         raise HoldoutGError("the cached bars before 2024 are not the ones stages 1 and 2 ran on")
@@ -251,7 +256,7 @@ def create_lock(
         "n": n,
         "config": config_record(n),
         "criteria": list(CRITERIA),
-        "code": gtrend_hashes(),
+        "code": code,
         "a_modules": a_module_hashes(),
         "pre2024": {"rows": cov.rows, "missing_hours": cov.missing_hours, "sha256": data_sha},
         "count_sha256": count_sha,

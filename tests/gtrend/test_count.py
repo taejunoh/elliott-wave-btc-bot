@@ -27,11 +27,14 @@ def totals(a: int, b: int, c: int, d: int) -> dict[int, int]:
     return dict(zip(CANDIDATES, (a, b, c, d)))
 
 
-def results(n: int) -> dict[int, dict[int, int]]:
-    return {c: {2019: n} for c in CANDIDATES}
+def results(n: int) -> dict[int, count.CandidateCount]:
+    return {c: count.CandidateCount({2019: n}, 0) for c in CANDIDATES}
 
 
 # ----------------------------------------------------------------------------- counting
+
+C = count.CandidateCount
+FLIP_COUNTS = {20: C({2017: 2}, 0), 40: C({}, 0), 55: C({}, 0), 100: C({}, 0)}
 
 
 def test_the_fixed_values():
@@ -50,6 +53,7 @@ class OnlyEntries:
     """A run result that fails if anything but the entry times is read."""
 
     entry_ts = (utc_ts("2019-03-01"), utc_ts("2019-04-01"), utc_ts("2021-05-01"))
+    skipped = 7  # a count of orders dropped at 0 contracts: not a performance value
 
     @property
     def equity(self) -> Any:
@@ -70,19 +74,18 @@ def test_the_worker_returns_counts_by_year_reads_entry_times_only_and_runs_on_th
     monkeypatch.setattr(count, "simulate", fake_simulate)
     marker = object()
     count._setup_worker(marker)
-    assert count._count_candidate(55) == (55, {2019: 2, 2021: 1})
+    assert count._count_candidate(55) == (55, count.CandidateCount({2019: 2, 2021: 1}, 7))
     assert seen == {"df": marker, "n": 55, "kw": {"equity0": COUNT_EQUITY}}
     assert COUNT_EQUITY == 1e60
 
 
 def test_counts_of_a_hand_computed_path():
     """flip_path has two entries for N = 20 (test_engine has the prices) and is too short for the other candidates."""
-    assert count.run_count(flip_path()) == {20: {2017: 2}, 40: {}, 55: {}, 100: {}}
+    assert count.run_count(flip_path()) == FLIP_COUNTS
 
 
 def test_two_worker_processes_match_one_process():
-    assert count.run_count(flip_path(), workers=2) == count.run_count(flip_path(), workers=1) == {
-        20: {2017: 2}, 40: {}, 55: {}, 100: {}}
+    assert count.run_count(flip_path(), workers=2) == count.run_count(flip_path(), workers=1) == FLIP_COUNTS
 
 
 def test_a_frame_reaching_2024_is_refused_before_any_run(monkeypatch):
@@ -147,10 +150,11 @@ def test_a_candidate_below_84_entries_is_left_out_of_stage_2_even_when_the_gate_
 
 def test_the_report_has_per_candidate_counts_the_median_the_verdict_the_measured_hours_and_the_frozen_code():
     res = results(84)
-    res[55] = {2023: 2, 2017: 100}
+    res[55] = C({2023: 2, 2017: 100}, 3)
     rep = count.build_report(res, FRAME)
     row = next(r for r in rep["candidates"] if r["n"] == 55)
-    assert row == {"n": 55, "exit_bars": 27, "entries": 102, "monthly": 102 / 84, "by_year": {"2017": 100, "2023": 2}}
+    assert row == {"n": 55, "exit_bars": 27, "entries": 102, "monthly": 102 / 84, "by_year": {"2017": 100, "2023": 2},
+                   "skipped": 3}
     assert list(row["by_year"]) == ["2017", "2023"]
     assert [r["n"] for r in rep["candidates"]] == [20, 40, 55, 100]
     assert rep["kind"] == count.REPORT_KIND == "ewbot-gtrend-count"
@@ -167,6 +171,27 @@ def test_the_report_records_the_sha256_of_the_three_frozen_files():
     want = {name: hashlib.sha256((pkg / name).read_bytes()).hexdigest() for name in ("config.py", "rules.py", "engine.py")}
     assert count.frozen_hashes() == want
     assert count.build_report(results(84), FRAME)["code"] == want
+
+
+def test_the_report_records_the_sha256_of_the_strategy_a_modules_the_engine_depends_on():
+    src = Path(ewbot.gtrend.__file__).resolve().parents[1]
+    want = {rel: hashlib.sha256((src / rel).read_bytes()).hexdigest() for rel in count.A_MODULES}
+    assert count.a_module_hashes() == want and "risk/sizing.py" in want and "data/candles.py" in want
+    assert count.build_report(results(84), FRAME)["a_modules"] == want
+
+
+def test_gtrend_hashes_cover_every_gtrend_source_file():
+    pkg = Path(ewbot.gtrend.__file__).resolve().parent
+    want = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(pkg.glob("*.py"))}
+    assert count.gtrend_hashes() == want
+    assert {"config.py", "rules.py", "engine.py", "count.py", "research.py", "holdout.py"} <= set(want)
+
+
+def test_the_report_counts_the_orders_dropped_at_0_contracts_per_candidate():
+    res = results(84)
+    res[40] = C({2019: 84}, 5)
+    rep = count.build_report(res, FRAME)
+    assert {r["n"]: r["skipped"] for r in rep["candidates"]} == {20: 0, 40: 5, 55: 0, 100: 0}
 
 
 def test_the_printed_lines_show_each_candidate_the_median_the_verdict_and_the_frozen_files():
@@ -194,7 +219,7 @@ def test_a_failed_gate_says_strategy_g_ends():
 ALLOWED_KEYS = {"kind", "window", "start", "end", "months", "data", "first_ts", "last_ts", "rows", "missing_hours",
                 "max_missing_hours", "sha256", "code", "config.py", "rules.py", "engine.py", "capital", "candidates", "n",
                 "exit_bars", "entries", "monthly", "by_year", "threshold_entries", "threshold_monthly", "median_entries",
-                "median_monthly", "passed", "verdict", "stage2_candidates"}
+                "median_monthly", "passed", "verdict", "stage2_candidates", "a_modules", "skipped"}
 PERFORMANCE_WORDS = re.compile(
     r"\b(pnl|profit|loss|returns?|sharpe|sortino|calmar|drawdown|max_dd|cagr|win_rate|avg_r|r_multiple|equity|exposure|"
     r"exit_reason|funding|fees?)\b", re.I)
@@ -202,7 +227,7 @@ PERFORMANCE_MODULES = {"metrics", "report", "benchmarks", "holdout", "walkforwar
 PERFORMANCE_NAMES = {"compute_metrics", "evaluate_criteria", "trade_stats", "bootstrap_ci", "breakdowns", "buy_hold", "folds",
                      "walk_forward"}
 RESULT_ATTRS = {"trades", "equity", "pnl", "fees", "funding", "exit_reason", "exit_ts", "exit_price", "entry_price", "contracts",
-                "direction", "stop", "cash", "r_multiple", "skipped", "halted_ts"}
+                "direction", "stop", "cash", "r_multiple", "halted_ts"}  # not "skipped": a count of dropped orders, recorded on purpose
 
 
 def _performance_refs(tree: ast.AST) -> list[str]:
@@ -264,7 +289,7 @@ def _keys(o: Any) -> set[str]:
 def test_the_report_and_the_printed_lines_hold_no_performance_value(n):
     rep = count.build_report(results(n), FRAME)
     years = {k for k in _keys(rep) if re.fullmatch(r"\d{4}", k)}
-    assert years and _keys(rep) - years <= ALLOWED_KEYS
+    assert years and _keys(rep) - years - set(count.A_MODULES) <= ALLOWED_KEYS  # the A modules' paths are keys of a_modules
     assert not PERFORMANCE_WORDS.search(json.dumps(rep))
     assert not PERFORMANCE_WORDS.search("\n".join(count.report_lines(rep)))
 
@@ -277,5 +302,6 @@ def test_a_real_run_s_report_holds_no_performance_value():
     df = flip_path()
     rep = count.build_report(count.run_count(df), df)
     assert rep["candidates"][0]["entries"] == 2  # non-vacuity: a run with entries
+    assert [r["skipped"] for r in rep["candidates"]] == [0, 0, 0, 0]
     assert not PERFORMANCE_WORDS.search(json.dumps(rep))
     assert df["ts"].iloc[0] == T0 and df["ts"].iloc[-1] == T0 + 27 * B - 3600

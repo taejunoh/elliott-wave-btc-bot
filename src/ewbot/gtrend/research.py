@@ -14,7 +14,9 @@ Verdict on the stitched out-of-sample curve (2019-01-01 .. 2023-12-31): return >
 above buy & hold of the same window with the same fee and slippage, and the final candidate picked in the last fold.
 
 It runs only on the bars stage 1 counted (their sha256) and only while config.py, rules.py and engine.py are the files stage
-1 recorded. Nothing here reads a bar from 2024 on."""
+1 recorded and the strategy-A modules the engine depends on are the ones stage 1 recorded. Its report records the sha256 of
+every gtrend source file as it ran (gtrend_code): the lock is written only for the same files, so editing any of them after
+this run, and running again, cannot produce a report that can be locked. Nothing here reads a bar from 2024 on."""
 
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ from ewbot.backtest.metrics import compute_metrics
 from ewbot.backtest.walkforward import folds
 from ewbot.data.candles import fill_gaps
 from ewbot.gtrend.config import COSTS, INITIAL_EQUITY, MAX_DD, MIN_TRAIN_TRADES, WF_OOS_END, WF_OOS_START
-from ewbot.gtrend.count import PROCEED, STOP, decide, frozen_hashes
+from ewbot.gtrend.count import PROCEED, STOP, a_module_hashes, decide, frozen_hashes, gtrend_hashes
 from ewbot.gtrend.count import REPORT_KIND as COUNT_KIND
 from ewbot.gtrend.data import bars_sha256, refuse_2024
 from ewbot.gtrend.engine import EquityPoint, SimResult, Trade, simulate
@@ -78,6 +80,16 @@ def check_frozen(count_report: Mapping[str, Any]) -> None:
     changed = sorted(name for name in now if then[name] != now[name])
     if changed:
         raise ResearchError(f"{changed} changed after stage 1 ran: the frozen files must not change (report to the user)")
+
+
+def check_a_modules(count_report: Mapping[str, Any]) -> None:
+    """Refuse unless the strategy-A modules the engine depends on are byte for byte the ones stage 1 recorded."""
+    now, then = a_module_hashes(), count_report.get("a_modules")
+    if not isinstance(then, dict) or set(then) != set(now):
+        raise ResearchError("the stage-1 report does not record the strategy-A modules")
+    changed = sorted(rel for rel in now if then[rel] != now[rel])
+    if changed:
+        raise ResearchError(f"strategy-A modules {changed} changed after stage 1 ran (report to the user)")
 
 
 def stage2_candidates(count_report: Mapping[str, Any]) -> tuple[int, ...]:
@@ -206,8 +218,10 @@ def sides(trades: Sequence[Trade]) -> dict[str, dict[str, float | int]]:
 
 
 def walk_forward(df1h: pd.DataFrame, count_report: Mapping[str, Any], count_sha256: str) -> dict[str, Any]:
-    """Stage 2's report. Refuses changed frozen files, a stage 1 that did not pass, and bars other than stage 1's."""
+    """Stage 2's report. Refuses changed frozen files or strategy-A modules, a stage 1 that did not pass, and bars other
+    than stage 1's."""
     check_frozen(count_report)
+    check_a_modules(count_report)
     candidates = stage2_candidates(count_report)
     refuse_2024(df1h)
     data_sha = bars_sha256(df1h)
@@ -230,6 +244,7 @@ def walk_forward(df1h: pd.DataFrame, count_report: Mapping[str, Any], count_sha2
                    "oos_start_ts": oos0, "oos_end_ts": oos1},
         "count_sha256": count_sha256,
         "code": frozen_hashes(),
+        "gtrend_code": gtrend_hashes(),
         "data_sha256": data_sha,
         "candidates": list(candidates),
         "min_train_trades": MIN_TRAIN_TRADES,

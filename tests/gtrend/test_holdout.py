@@ -65,7 +65,7 @@ def walkforward_report(count_path: Path) -> dict:
     bh = {"total_return": 10.0, "max_dd": 0.77, "sharpe": 1.1, "calmar": 0.8, "n_trades": 1}
     cond = conditions(oos, bh, 9, 10)
     return {"kind": "ewbot-gtrend-walkforward", "count_sha256": holdout.file_sha256(count_path), "code": rep["code"],
-            "data_sha256": rep["data"]["sha256"], "candidates": [20, 40, 55, 100], "folds": [{}] * 9 + [{"chosen": 40}], "oos": oos,
+            "gtrend_code": holdout.gtrend_hashes(), "data_sha256": rep["data"]["sha256"], "candidates": [20, 40, 55, 100], "folds": [{}] * 9 + [{"chosen": 40}], "oos": oos,
             "buy_hold": bh, "final": 40, "final_from_fold": 9, "conditions": cond, "verdict": PROCEED}
 
 
@@ -156,6 +156,56 @@ def test_a_lock_that_was_ever_committed_cannot_be_written_again_even_after_it_is
     with pytest.raises(HoldoutGError, match="already written once"):
         create_lock(PRE, now_ts=NOW + 10 * H, **paths(repo))
     assert not lock_path.exists()
+
+
+def test_the_lock_needs_a_stage_2_that_ran_on_the_gtrend_code_the_lock_records(repo):
+    p = paths(repo)
+    good = json.loads(p["walkforward_path"].read_text())
+    assert good["gtrend_code"] == holdout.gtrend_hashes()  # the fixture's report: every gtrend file, as of now
+    for other in ({**good["gtrend_code"], "research.py": "0" * 64}, {k: v for k, v in good["gtrend_code"].items() if k != "holdout.py"},
+                  {**good["gtrend_code"], "extra.py": "0" * 64}, good["code"], None, []):
+        bad = {**good, "gtrend_code": other}
+        p["walkforward_path"].write_text(json.dumps(bad), encoding="utf-8")
+        with pytest.raises(HoldoutGError, match="other gtrend code"):
+            create_lock(PRE, now_ts=NOW, **p)
+        assert not p["lock_path"].exists()
+    del good["gtrend_code"]
+    p["walkforward_path"].write_text(json.dumps(good), encoding="utf-8")
+    with pytest.raises(HoldoutGError, match="other gtrend code"):
+        create_lock(PRE, now_ts=NOW, **p)
+    assert not p["lock_path"].exists()
+
+
+def test_a_source_file_edited_after_stage_2_cannot_be_locked(repo, monkeypatch):
+    p = paths(repo)
+    now = holdout.gtrend_hashes()
+    monkeypatch.setattr(holdout, "gtrend_hashes", lambda: {**now, "research.py": "0" * 64})
+    with pytest.raises(HoldoutGError, match="other gtrend code"):
+        create_lock(PRE, now_ts=NOW, **p)
+    assert not p["lock_path"].exists()
+
+
+def test_the_lock_needs_the_strategy_a_modules_of_the_stage_1_report(repo, monkeypatch):
+    now = holdout.a_module_hashes()
+    monkeypatch.setattr("ewbot.gtrend.research.a_module_hashes", lambda: {**now, "risk/sizing.py": "0" * 64})
+    with pytest.raises(ResearchError, match=r"risk/sizing\.py"):
+        create_lock(PRE, now_ts=NOW, **paths(repo))
+    assert not (repo / "holdout-g.lock").exists()
+
+
+def test_ever_committed_also_looks_inside_a_folder_that_is_gone(repo):
+    reports = repo / "reports"
+    assert not holdout.ever_committed(repo / "reports" / "gone" / "r.json")
+    (reports / "gone").mkdir()
+    (reports / "gone" / "r.json").write_text("{}", encoding="utf-8")
+    git(repo, "add", "-f", "reports/gone/r.json")
+    git(repo, "commit", "-q", "-m", "r")
+    assert holdout.ever_committed(repo / "reports" / "gone" / "r.json")
+    git(repo, "rm", "-q", "-r", "reports/gone")
+    git(repo, "commit", "-q", "-m", "gone")
+    assert not (reports / "gone").exists()
+    assert holdout.ever_committed(repo / "reports" / "gone" / "r.json")  # the folder is gone, the history holds the file
+    assert not holdout.ever_committed(repo / "reports" / "gone" / "other.json")
 
 
 def test_the_lock_needs_a_stage_2_that_passed_on_this_stage_1_report_and_these_bars(repo, monkeypatch):

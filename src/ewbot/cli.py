@@ -1463,14 +1463,25 @@ def _g_pre2024(args: argparse.Namespace) -> pd.DataFrame:
     return load_btc_1h(args.cache_dir)
 
 
+def _g_refuse_rerun(out: Path, stage: str) -> None:
+    """A stage runs once: refuse before any computation when its report exists, or was ever committed (also when it was
+    deleted since: only the history still holds it, and a rerun could keep a better result). git failing counts as refusing."""
+    from ewbot.gtrend.holdout import ever_committed
+
+    if out.exists():
+        _refuse(f"{out} exists: {stage} of strategy G has run, and it runs once")
+    if ever_committed(out):
+        _refuse(f"{out.name} is in this repository's history (or git cannot be asked): {stage} of strategy G has run, and it "
+                "runs once, even though the file is gone")
+
+
 def _g_count(args: argparse.Namespace) -> int:
     from ewbot.gtrend.count import build_report, report_lines, run_count
     from ewbot.gtrend.data import DataWindowError
 
     if _g_unconfirmed(args, "stage 1 of strategy G"):
         return 2
-    if args.out.exists():
-        _refuse(f"{args.out} exists: stage 1 of strategy G has run, and it runs once")
+    _g_refuse_rerun(args.out, "stage 1")
     try:
         df = _g_pre2024(args)
         rep = build_report(run_count(df, args.workers), df)
@@ -1489,8 +1500,7 @@ def _g_walkforward(args: argparse.Namespace) -> int:
 
     if _g_unconfirmed(args, "stage 2 of strategy G"):
         return 2
-    if args.out.exists():
-        _refuse(f"{args.out} exists: stage 2 of strategy G has run, and it runs once")
+    _g_refuse_rerun(args.out, "stage 2")
     try:
         count_rep, count_sha = load_count_report(args.count_report)
         rep = walk_forward(_g_pre2024(args), count_rep, count_sha)

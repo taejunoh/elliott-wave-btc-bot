@@ -12,7 +12,7 @@ from ewbot.backtest.runner import utc_ts
 from ewbot.backtest.walkforward import folds
 from ewbot.gtrend import research
 from ewbot.gtrend.config import END_TS, INITIAL_EQUITY, MIN_TRAIN_TRADES, START_TS, WF_OOS_END, WF_OOS_START
-from ewbot.gtrend.count import PROCEED, STOP
+from ewbot.gtrend.count import PROCEED, STOP, gtrend_hashes
 from ewbot.gtrend.data import DataWindowError
 from ewbot.gtrend.engine import EquityPoint, SimResult, Trade
 from ewbot.gtrend.research import ResearchError, conditions, evaluate, pick
@@ -191,6 +191,24 @@ def test_a_changed_frozen_file_is_refused(monkeypatch):
         research.check_frozen({"code": {"config.py": rep["code"]["config.py"]}})
 
 
+def test_changed_strategy_a_modules_are_refused(monkeypatch):
+    rep = count_report(WALK)
+    research.check_a_modules(rep)
+    for rel in ("risk/sizing.py", "execution/costs.py"):
+        changed = copy.deepcopy(rep)
+        changed["a_modules"][rel] = "0" * 64
+        with pytest.raises(ResearchError, match=rel.replace(".", r"\.")):
+            research.check_a_modules(changed)
+    missing = copy.deepcopy(rep)
+    del missing["a_modules"]
+    for bad in (missing, {**rep, "a_modules": {"risk/sizing.py": rep["a_modules"]["risk/sizing.py"]}}, {**rep, "a_modules": []}):
+        with pytest.raises(ResearchError, match="does not record"):
+            research.check_a_modules(bad)
+    monkeypatch.setattr(research, "a_module_hashes", lambda: {**rep["a_modules"], "indicators.py": "0" * 64})
+    with pytest.raises(ResearchError, match=r"indicators\.py"):
+        research.check_a_modules(rep)
+
+
 def test_the_count_report_is_read_with_the_sha256_of_its_bytes(tmp_path):
     path = tmp_path / "gtrend-count.json"
     with pytest.raises(ResearchError, match="comes first"):
@@ -216,6 +234,7 @@ def test_the_whole_walk_forward_runs_on_the_candidates_of_stage_1_and_reports_th
     assert rep["kind"] == "ewbot-gtrend-walkforward" and rep["candidates"] == [20, 40, 55]
     assert rep["count_sha256"] == "c" * 64 and rep["code"] == count_report(WALK)["code"]
     assert rep["data_sha256"] == count_report(WALK)["data"]["sha256"]
+    assert rep["gtrend_code"] == gtrend_hashes() and {"config.py", "research.py", "holdout.py", "count.py"} <= set(rep["gtrend_code"])
     assert rep["window"]["oos_start_ts"] == utc_ts("2019-01-01") and rep["window"]["oos_end_ts"] == END_TS
     assert len(rep["folds"]) == 10 and rep["min_train_trades"] == 12
     for row in rep["folds"]:
@@ -257,6 +276,10 @@ def test_the_walk_forward_refuses_other_bars_a_failed_stage_1_changed_code_and_2
     changed["code"]["engine.py"] = "0" * 64
     with pytest.raises(ResearchError, match="engine"):
         research.walk_forward(WALK, changed, "c" * 64)
+    other_a = copy.deepcopy(rep)
+    other_a["a_modules"]["risk/sizing.py"] = "0" * 64
+    with pytest.raises(ResearchError, match=r"risk/sizing\.py"):
+        research.walk_forward(WALK, other_a, "c" * 64)
     late = random_walk(START_TS, END_TS + H)
     with pytest.raises(DataWindowError, match="2024"):
         research.walk_forward(late, rep, "c" * 64)

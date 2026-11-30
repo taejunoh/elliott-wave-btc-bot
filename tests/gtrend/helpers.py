@@ -99,4 +99,4 @@ def count_report(df: pd.DataFrame, entries: tuple[int, int, int, int] = (390, 23
     """A stage-1 report for ``df`` with the given entries of N = 20, 40, 55, 100 (hand-made counts; the real hashes)."""
     from ewbot.gtrend import count
 
-    return count.build_report({n: {2019: e} for n, e in zip((20, 40, 55, 100), entries)}, df)
+    return count.build_report({n: count.CandidateCount({2019: e}, 0) for n, e in zip((20, 40, 55, 100), entries)}, df)

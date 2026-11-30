@@ -9,7 +9,9 @@ The gate: a median over the 4 candidates of at least 84 entries, which is 1.0 pe
 strategy G ends. A candidate below 84 entries is left out of stage 2 even when the gate passes. The window, the candidates
 and the bar are constants, not options.
 
-The report also records the sha256 of config.py, rules.py and engine.py: they are frozen from this run on (spec 3).
+The report also records the sha256 of config.py, rules.py and engine.py: they are frozen from this run on (spec 3), and of
+the strategy-A modules the engine depends on (stage 2 refuses if they differ at its run), and, per candidate, the number of
+orders dropped at 0 contracts (a count; with COUNT_EQUITY it is expected to be 0).
 
 Run it through `ewbot gtrend count`: the workers are spawned, which needs the main guard of that entry point."""
 
@@ -23,7 +25,7 @@ from collections.abc import Iterable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pandas as pd
 
@@ -40,9 +42,36 @@ _NEXT = {
     STOP: "spec 5: strategy G ends here; no walk-forward, no other variant",
 }
 
+# The strategy-A modules gtrend imports (paths below src/ewbot): the reports and the lock record their sha256.
+A_MODULES = ("config.py", "types.py", "indicators.py", "data/candles.py", "data/coinbase_history.py", "execution/costs.py",
+             "risk/sizing.py", "backtest/metrics.py", "backtest/benchmarks.py", "backtest/walkforward.py")
+PACKAGE = Path(__file__).resolve().parents[1]  # src/ewbot
+
 ByYear = dict[int, int]
 
+
+class CandidateCount(NamedTuple):
+    """One candidate's run: its entries by UTC year and the number of orders dropped at 0 contracts. Counts only."""
+
+    by_year: ByYear
+    skipped: int
+
 _WORKER: dict[str, Any] = {}  # per-process, set by the pool initializer
+
+
+def _hashes(root: Path, rels: list[str]) -> dict[str, str]:
+    return {rel: hashlib.sha256((root / rel).read_bytes()).hexdigest() for rel in rels}
+
+
+def gtrend_hashes() -> dict[str, str]:
+    """{file name: sha256} of every *.py of this package (config.py, rules.py and engine.py among them)."""
+    here = Path(__file__).resolve().parent
+    return _hashes(here, sorted(f.name for f in here.glob("*.py")))
+
+
+def a_module_hashes() -> dict[str, str]:
+    """{path below src/ewbot: sha256} of the strategy-A modules gtrend imports."""
+    return _hashes(PACKAGE, list(A_MODULES))
 
 
 def frozen_hashes() -> dict[str, str]:
@@ -64,15 +93,16 @@ def _setup_worker(df1h: pd.DataFrame) -> None:
     _WORKER["df1h"] = df1h
 
 
-def _count_candidate(n: int) -> tuple[int, ByYear]:
+def _count_candidate(n: int) -> tuple[int, CandidateCount]:
     """One engine run of one candidate. Returns the counts and nothing else."""
-    return n, tally_entries(simulate(_WORKER["df1h"], n, equity0=COUNT_EQUITY).entry_ts)
+    res = simulate(_WORKER["df1h"], n, equity0=COUNT_EQUITY)
+    return n, CandidateCount(tally_entries(res.entry_ts), int(res.skipped))
 
 
-def run_count(df1h: pd.DataFrame, workers: int = 1) -> dict[int, ByYear]:
+def run_count(df1h: pd.DataFrame, workers: int = 1) -> dict[int, CandidateCount]:
     """Every candidate once, in order. Refuses bars from 2024 on before any run. A worker that fails raises here."""
     refuse_2024(df1h)
-    out: dict[int, ByYear] = {}
+    out: dict[int, CandidateCount] = {}
     if workers <= 1:
         _setup_worker(df1h)
         for n in CANDIDATES:
@@ -108,8 +138,8 @@ def decide(totals: Mapping[int, int]) -> dict[str, Any]:
     }
 
 
-def build_report(results: Mapping[int, ByYear], df1h: pd.DataFrame) -> dict[str, Any]:
-    totals = {n: sum(by_year.values()) for n, by_year in results.items()}
+def build_report(results: Mapping[int, CandidateCount], df1h: pd.DataFrame) -> dict[str, Any]:
+    totals = {n: sum(r.by_year.values()) for n, r in results.items()}
     cov = coverage(df1h["ts"].to_numpy())
     return {
         "kind": REPORT_KIND,
@@ -117,6 +147,7 @@ def build_report(results: Mapping[int, ByYear], df1h: pd.DataFrame) -> dict[str,
         "data": {"first_ts": cov.first_ts, "last_ts": cov.last_ts, "rows": cov.rows, "missing_hours": cov.missing_hours,
                  "max_missing_hours": MAX_MISSING_HOURS, "sha256": bars_sha256(df1h)},
         "code": frozen_hashes(),
+        "a_modules": a_module_hashes(),
         "capital": COUNT_EQUITY,
         "candidates": [
             {
@@ -124,9 +155,10 @@ def build_report(results: Mapping[int, ByYear], df1h: pd.DataFrame) -> dict[str,
                 "exit_bars": exit_bars(n),
                 "entries": totals[n],
                 "monthly": totals[n] / MONTHS,
-                "by_year": {str(y): by_year[y] for y in sorted(by_year)},
+                "by_year": {str(y): r.by_year[y] for y in sorted(r.by_year)},
+                "skipped": r.skipped,
             }
-            for n, by_year in results.items()
+            for n, r in results.items()
         ],
         **decide(totals),
     }
