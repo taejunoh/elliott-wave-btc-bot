@@ -10,7 +10,7 @@ import pytest
 
 from ewbot.backtest.runner import utc_ts
 from ewbot.backtest.walkforward import folds
-from ewbot.gtrend import research
+from ewbot.gtrend import holdout, research
 from ewbot.gtrend.config import END_TS, INITIAL_EQUITY, MIN_TRAIN_TRADES, START_TS, WF_OOS_END, WF_OOS_START
 from ewbot.gtrend.count import PROCEED, STOP, gtrend_hashes
 from ewbot.gtrend.data import DataWindowError
@@ -209,16 +209,62 @@ def test_changed_strategy_a_modules_are_refused(monkeypatch):
         research.check_a_modules(rep)
 
 
+def _repo(root):
+    from tests.gtrend.test_holdout import git
+
+    root.mkdir(exist_ok=True)
+    git(root, "init", "-q")
+    git(root, "config", "user.email", "test@example.com")
+    git(root, "config", "user.name", "test")
+    (root / "README.md").write_text("x\n", encoding="utf-8")
+    git(root, "add", "README.md")
+    git(root, "commit", "-q", "-m", "init")
+
+
 def test_the_count_report_is_read_with_the_sha256_of_its_bytes(tmp_path):
-    path = tmp_path / "gtrend-count.json"
+    from tests.gtrend.helpers import commit_reports
+
+    _repo(tmp_path)
+    path = tmp_path / "reports" / "gtrend-count.json"
+    path.parent.mkdir()
     with pytest.raises(ResearchError, match="comes first"):
         research.load_count_report(path)
     path.write_text(json.dumps(count_report(WALK), indent=1), encoding="utf-8")
+    commit_reports(tmp_path, path)
     rep, sha = research.load_count_report(path)
     assert rep["kind"] == "ewbot-gtrend-count" and sha == research.file_sha256(path) and len(sha) == 64
     path.write_text(json.dumps({"kind": "ewbot-strate-count"}), encoding="utf-8")
+    commit_reports(tmp_path, path)
     with pytest.raises(ResearchError, match="not a strategy-G stage-1 report"):
         research.load_count_report(path)
+
+
+def test_stage_2_takes_a_count_report_only_when_it_is_committed_in_head_byte_for_byte(tmp_path, monkeypatch):
+    from tests.gtrend.helpers import commit_reports
+    from tests.gtrend.test_holdout import git
+
+    _repo(tmp_path)
+    path = tmp_path / "reports" / "gtrend-count.json"
+    path.parent.mkdir()
+    text = json.dumps(count_report(WALK), indent=1)
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ResearchError, match="stage-1 report.*not committed in git HEAD"):  # on disk only
+        research.load_count_report(path)
+    commit_reports(tmp_path, path)
+    assert research.load_count_report(path)[1] == research.file_sha256(path)  # the committed one is accepted
+    path.write_text(text + "\n ", encoding="utf-8")  # a rerun's report written over it, or an edit
+    with pytest.raises(ResearchError, match="stage-1 report.*not byte for byte"):
+        research.load_count_report(path)
+    other = tmp_path / "reports" / "other.json"  # a second run's report at another path
+    other.write_text(text.replace("1", "2", 1), encoding="utf-8")
+    with pytest.raises(ResearchError, match="not committed in git HEAD"):
+        research.load_count_report(other)
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr("ewbot.gtrend.holdout._git", lambda *a, **kw: (_ for _ in ()).throw(
+        holdout.HoldoutGError("git is not available")))  # git cannot be asked: refused
+    with pytest.raises(ResearchError, match="git cannot be asked"):
+        research.load_count_report(path)
+    assert git(tmp_path, "status", "--porcelain", "--untracked-files=no").strip() == ""
 
 
 # ----------------------------------------------------------------------------- the whole stage on a random walk

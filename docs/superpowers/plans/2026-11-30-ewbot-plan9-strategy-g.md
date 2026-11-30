@@ -175,7 +175,7 @@
 1. **명세의 import 목록에 없는 A 함수 둘.** 롱 펀딩은 A의 `execution.costs.funding_per_hour`(E의 엔진이 쓰던 함수)로 계산하고 숏에는 부르지 않는다. 2024년 이후 봉은 A의 `data.coinbase_history.fetch_1h`로 받는다. 둘 다 import만 한다.
 2. **모듈의 경계.** `data.py`는 2024년 이전 봉 읽기와 잠금의 유효성 판정만 한다. 2024년 이후 봉을 받고 읽는 함수는 `holdout.py`에 둔다. 명세가 `unlock_holdout_g`를 `holdout.py`에서만 쓴다고 했기 때문이다. 그래서 파일을 쓰는 곳, 네트워크를 쓰는 곳, 그 키워드를 쓰는 곳이 모두 `holdout.py` 하나다(격리 테스트가 확인한다).
 3. **③의 커밋은 명령이 직접 한다.** 명세의 순서는 "시도 기록을 잠금 파일에 적고 커밋한다 → 실행한다 → 결과를 적고 바로 커밋한다"이고 명령은 `holdout run` 하나다. 그래서 `run_holdout`이 잠금 파일만 담은 커밋을 두 번 만든다(`git add -- holdout-g.lock`, `git commit -- holdout-g.lock`). 잠금 자체의 커밋은 A-ETH처럼 사용자가 한다.
-4. **"한 번만 실행"을 지키는 장치.** 세 단계 명령 모두 `--confirm`이 있어야 실행되고, ①과 ②는 보고서 파일이 이미 있으면 거부한다. ③은 잠금의 `attempts`와 `first_run`으로 막는다. 기술적 오류 뒤의 재실행(명세 5.3)은 `--retry-after-technical-failure`이고, 결과가 없고 같은 봉(해시)일 때만 된다.
+4. **"한 번만 실행"을 지키는 장치.** 세 단계 명령 모두 `--confirm`이 있어야 실행되고, ①과 ②는 보고서 파일이 이미 있거나 git 이력에 한 번이라도 올라간 적이 있으면(지웠어도) 계산 전에 거부한다. 보고서 경로는 `--out` 없이 저장소 루트의 `reports/gtrend-count.json`, `reports/gtrend-walkforward.json`으로 고정이라, 다른 경로에 다시 실행한 보고서를 남길 수 없다. ②·잠금·③은 입력 보고서가 git HEAD에 커밋돼 있고 바이트까지 같을 때만 받는다. 커밋되지 않았거나 고쳐진 보고서는 계산·fetch 전에 거부한다. ③은 잠금의 `attempts`와 `first_run`으로 막는다. 기술적 오류 뒤의 재실행(명세 5.3)은 `--retry-after-technical-failure`이고, 결과가 없고 같은 봉(해시)일 때만 된다.
 5. **①의 보고서에 더한 값.** 명세의 출력에 더해 2024년 이전 봉의 sha256(`data.sha256`), 횟수 점검의 시작 자본(`capital`), ②로 가는 후보(`stage2_candidates`)를 적는다. ②와 ③은 이 봉 해시와 세 파일의 해시가 같을 때만 실행한다. 보고서 키에는 성과 단어가 없다(테스트).
 6. **보고서를 git에 올린다.** `reports/`는 `.gitignore`에 있지만 ②와 잠금이 ①의 보고서를 바이트 단위(sha256)로 묶으므로, Task 9에서 `git add -f reports/gtrend-count.json`으로 커밋한다. 파일을 잃으면 ②를 실행할 수 없기 때문이다.
 7. **`Trade.r_multiple`.** A의 `compute_metrics`가 읽으므로 거래 기록에 더했다. 값은 `pnl / (|진입가 − 손절가| × BTC 수량)`이고 판정에 쓰이지 않는다.
@@ -188,7 +188,7 @@
 14. **③의 매수 후 보유.** 빠진 시간을 채운 봉으로 A의 `buy_hold`를 `[2024-01-01, last_bar_ts + 1시간)`에 돌린다. 비용은 G의 수수료와 슬리피지다.
 15. **E와의 동등성 테스트.** E의 코드는 master에 없으므로, 테스트가 E의 `rules.py`와 `config.py`를 git 커밋 `1ef956f`에서 읽어 메모리에서만 실행한다. 그 커밋이 없는 복제본(CI의 얕은 체크아웃)에서는 건너뛴다.
 16. **격리 테스트의 기준 커밋.** 로컬 `master`가 `origin/master`보다 뒤처져 있으면 master의 새 커밋이 이 브랜치의 변경으로 보인다. 그래서 `origin/master`와 `master` 중 HEAD에 더 가까운 merge-base를 쓴다.
-17. **경로 옵션.** `--cache-dir`, `--out`, `--count-report`, `--walkforward-report`, `--workers`가 있다. 규칙, 후보, 구간, 합격선, 잠금 경로를 바꾸는 옵션은 없다(테스트).
+17. **경로 옵션.** `--cache-dir`, `--count-report`, `--walkforward-report`, `--workers`가 있다(`--out`은 없다: ①②의 보고서 경로는 고정이다). 규칙, 후보, 구간, 합격선, 잠금 경로를 바꾸는 옵션은 없다(테스트).
 18. **비용 표의 기준 번호.** 명세 2절 비용 표의 머리글은 1.5배 비용을 "③의 4번 기준"이라고 적었지만, 명세 5.3의 합격 기준 목록에서 "비용 1.5배에서 수익 > 0"은 5번이다(4번은 Calmar). 이 계획과 코드는 5.3의 번호를 따른다(`c5_return_gt_0_costs_x1_5`). 값과 규칙은 같다. 명세의 머리글은 ① 실행 전에 사용자 확인을 받아 고치는 것이 좋다.
 
 ## 명세 6절 대응표
@@ -4031,11 +4031,12 @@ git commit -m "feat(gtrend): stage 3 code (not run): holdout-g.lock, G-only cach
   - `ewbot.gtrend.research`: `ResearchError`, `load_count_report`, `report_lines`, `walk_forward`
   - `ewbot.gtrend.holdout`: `LOCK_PATH`, `HoldoutGError`, `create_lock`, `run_holdout`, `result_lines`
 - Produces:
-  - `ewbot gtrend count [--cache-dir DIR] [--workers N] [--out PATH] --confirm`
-  - `ewbot gtrend walkforward [--cache-dir DIR] [--count-report PATH] [--out PATH] --confirm`
+  - `ewbot gtrend count [--cache-dir DIR] [--workers N] --confirm`
+  - `ewbot gtrend walkforward [--cache-dir DIR] [--count-report PATH] --confirm`(`--count-report`는 커밋된 보고서여야 한다)
   - `ewbot gtrend holdout lock [--cache-dir DIR] [--count-report PATH] [--walkforward-report PATH]`
   - `ewbot gtrend holdout run [--cache-dir DIR] --confirm [--retry-after-technical-failure]`
   - 기본 경로: `data/cache`, `reports/gtrend-count.json`, `reports/gtrend-walkforward.json`. `--confirm`이 없으면 종료 코드 2
+  - **고정 보고서 경로(나중에 고침):** ①②에는 `--out`이 없고 보고서는 저장소 루트의 `reports/gtrend-count.json`, `reports/gtrend-walkforward.json`에만 쓴다. 아래 Step의 테스트·diff 블록에 보이는 `--out`은 이 수정 전의 초안이고, 최종 코드와 테스트(`tests/gtrend/test_cli_gtrend.py`)에는 없다. 그 두 경로가 있거나 이력에 있으면 계산 전에 거부하고, `walkforward`·`holdout lock`·`holdout run`은 커밋돼 있고 바이트까지 같은 보고서만 받는다.
 
 - [ ] **Step 1: 테스트를 쓴다**
 
@@ -4849,7 +4850,7 @@ verdict: PROCEED 또는 STOP
 stage 2 candidates (>= 84 entries): …        (PROCEED일 때만)
 frozen from now on: config.py <12자리>, rules.py <12자리>, engine.py <12자리>
 next: …
-json: reports/gtrend-count.json
+json: <저장소 루트>/reports/gtrend-count.json
 ```
 
 명령이 `refusing: …`으로 끝나면(캐시 거부) 보고서는 쓰이지 않는다. 고치지 않고 사용자에게 보고한다. **결과가 나온 뒤에는 어떤 이유로도 다시 실행하지 않는다**(보고서가 있으면 명령이 거부한다).
@@ -4862,7 +4863,7 @@ git add -f reports/gtrend-count.json
 git commit -m "chore(gtrend): record stage 1 (count gate) of strategy G"
 ```
 
-`reports/`는 `.gitignore`에 있어서 `-f`가 필요하다. ②와 잠금이 이 파일의 sha256을 묶으므로 파일을 고치거나 다시 쓰지 않는다.
+`reports/`는 `.gitignore`에 있어서 `-f`가 필요하다. ②와 잠금이 이 파일의 sha256을 묶으므로 파일을 고치거나 다시 쓰지 않는다. **이 커밋이 ②의 선행 조건이다:** ②(`walkforward`), 잠금, ③은 git HEAD에 커밋돼 있고 바이트까지 같은 보고서만 읽는다. 커밋하지 않았거나 커밋 뒤에 고친 파일은 계산 전에 거부된다.
 
 - [ ] **Step 6: 명세 9절과 README에 결과를 적는다**
 
@@ -4911,8 +4912,8 @@ Expected: `True PROCEED [...]` 또는 `True STOP []`
 
 사용자에게 보고할 것: 후보별 건수와 월평균, 중앙값, 판정, ②로 가는 후보, 캐시의 행 수와 빠진 시간, 동결된 세 파일의 해시, 보고서의 sha256. 그리고 다음을 분명히 말한다.
 
-- **②(워크포워드)와 ③(잠금, 홀드아웃)은 이 계획에서 실행하지 않았다.** PROCEED이면 ②는 사용자가 승인한 뒤 `uv run ewbot gtrend walkforward --confirm --cache-dir "$CACHE"`로 한 번 실행한다. ③은 ②가 통과하고 사용자가 다시 승인한 뒤에 한다.
-- **②를 실행한 직후(결과를 본 뒤 어떤 파일도 고치기 전에) 보고서를 커밋한다.** `reports/`는 `.gitignore`에 있으므로 Task 9의 ① 보고서와 같이 `-f`가 필요하다. 이 커밋이 "한 번만"을 지키는 장치의 일부다: `ewbot gtrend count`와 `walkforward`는 보고서가 git 이력에 한 번이라도 올라간 적이 있으면(파일을 지웠어도) 계산 전에 거부한다.
+- **②(워크포워드)와 ③(잠금, 홀드아웃)은 이 계획에서 실행하지 않았다.** PROCEED이면 ②는 사용자가 승인한 뒤 `uv run ewbot gtrend walkforward --confirm --cache-dir "$CACHE"`로 한 번 실행한다(Step 5에서 ①의 보고서를 이미 커밋했으므로 읽을 수 있다. 보고서 경로는 고정이라 `--out`은 없다). ③은 ②가 통과하고 사용자가 다시 승인한 뒤에 한다.
+- **②를 실행한 직후(결과를 본 뒤 어떤 파일도 고치기 전에) 보고서를 커밋한다.** `reports/`는 `.gitignore`에 있으므로 Task 9의 ① 보고서와 같이 `-f`가 필요하다. 이 커밋이 "한 번만"을 지키는 장치의 일부다(잠금과 ③도 이 보고서를 커밋된 그대로만 받는다): `ewbot gtrend count`와 `walkforward`는 보고서가 git 이력에 한 번이라도 올라간 적이 있으면(파일을 지웠어도) 계산 전에 거부한다.
   ```bash
   shasum -a 256 reports/gtrend-walkforward.json
   git add -f reports/gtrend-walkforward.json

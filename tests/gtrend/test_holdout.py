@@ -27,7 +27,7 @@ from ewbot.gtrend.data import LOCK_BOUND, DataWindowError, LockError, bars_sha25
 from ewbot.gtrend.engine import EquityPoint, SimResult, Trade
 from ewbot.gtrend.holdout import HoldoutGError, create_lock, criteria, g_cache_file, holdout_frame, run_holdout
 from ewbot.gtrend.research import ResearchError, conditions
-from tests.gtrend.helpers import H, count_report, random_walk
+from tests.gtrend.helpers import H, commit_reports, count_report, random_walk
 
 LAST = MIN_LAST_BAR_TS + 5 * H  # the lock's last bar in these tests: 2026-11-22 04:00 UTC
 NOW = LAST + H + 7  # a lock written at this instant has that last bar
@@ -42,7 +42,7 @@ def git(root: Path, *args: str) -> str:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    """A git repository with one commit, a reports folder (untracked) and both stage reports, stage 2 passed with N = 40."""
+    """A git repository with one commit, a reports folder and both stage reports (committed with -f), stage 2 passed with N = 40."""
     root = tmp_path / "repo"
     (root / "reports").mkdir(parents=True)
     git(root, "init", "-q")
@@ -55,6 +55,7 @@ def repo(tmp_path: Path) -> Path:
     count_path.write_text(json.dumps(count_report(PRE), indent=1), encoding="utf-8")
     (root / "reports" / "gtrend-walkforward.json").write_text(
         json.dumps(walkforward_report(count_path), indent=1), encoding="utf-8")
+    commit_reports(root, count_path, root / "reports" / "gtrend-walkforward.json")  # stages 2 and 3 take committed reports only
     return root
 
 
@@ -72,6 +73,14 @@ def walkforward_report(count_path: Path) -> dict:
 def paths(root: Path) -> dict:
     return {"count_path": root / "reports" / "gtrend-count.json",
             "walkforward_path": root / "reports" / "gtrend-walkforward.json", "lock_path": root / "holdout-g.lock"}
+
+
+def put_walkforward(root: Path, rep: dict) -> None:
+    """Rewrite the stage-2 report and commit it: stage 3 takes only a report that is committed as it is on disk."""
+    wf = root / "reports" / "gtrend-walkforward.json"
+    wf.write_text(json.dumps(rep), encoding="utf-8")
+    if git(root, "status", "--porcelain", "--", str(wf)).strip():
+        commit_reports(root, wf)
 
 
 def locked(root: Path) -> Path:
@@ -165,12 +174,12 @@ def test_the_lock_needs_a_stage_2_that_ran_on_the_gtrend_code_the_lock_records(r
     for other in ({**good["gtrend_code"], "research.py": "0" * 64}, {k: v for k, v in good["gtrend_code"].items() if k != "holdout.py"},
                   {**good["gtrend_code"], "extra.py": "0" * 64}, good["code"], None, []):
         bad = {**good, "gtrend_code": other}
-        p["walkforward_path"].write_text(json.dumps(bad), encoding="utf-8")
+        put_walkforward(repo, bad)
         with pytest.raises(HoldoutGError, match="other gtrend code"):
             create_lock(PRE, now_ts=NOW, **p)
         assert not p["lock_path"].exists()
     del good["gtrend_code"]
-    p["walkforward_path"].write_text(json.dumps(good), encoding="utf-8")
+    put_walkforward(repo, good)
     with pytest.raises(HoldoutGError, match="other gtrend code"):
         create_lock(PRE, now_ts=NOW, **p)
     assert not p["lock_path"].exists()
@@ -213,7 +222,7 @@ def test_the_lock_needs_a_stage_2_that_passed_on_this_stage_1_report_and_these_b
     good = json.loads(p["walkforward_path"].read_text())
 
     def refused(rep: dict, exc: type, match: str) -> None:
-        p["walkforward_path"].write_text(json.dumps(rep), encoding="utf-8")
+        put_walkforward(repo, rep)
         with pytest.raises(exc, match=match):
             create_lock(PRE, now_ts=NOW, **p)
         assert not p["lock_path"].exists()
@@ -225,7 +234,7 @@ def test_the_lock_needs_a_stage_2_that_passed_on_this_stage_1_report_and_these_b
     refused(failed, ResearchError, "did not pass")
     refused({**good, "count_sha256": "0" * 64}, HoldoutGError, "not run on this stage-1 report")
     refused({**good, "data_sha256": "0" * 64}, HoldoutGError, "not the ones stages 1 and 2 ran on")
-    p["walkforward_path"].write_text(json.dumps(good), encoding="utf-8")
+    put_walkforward(repo, good)
     with pytest.raises(HoldoutGError, match="not the ones stages 1 and 2 ran on"):
         create_lock(PRE.iloc[1:], now_ts=NOW, **p)
     with pytest.raises(DataWindowError, match="2024"):
@@ -233,7 +242,7 @@ def test_the_lock_needs_a_stage_2_that_passed_on_this_stage_1_report_and_these_b
     p["walkforward_path"].unlink()
     with pytest.raises(HoldoutGError, match="comes first"):
         create_lock(PRE, now_ts=NOW, **p)
-    p["walkforward_path"].write_text(json.dumps(good), encoding="utf-8")
+    put_walkforward(repo, good)
     monkeypatch.setattr("ewbot.gtrend.research.frozen_hashes", lambda: {**good["code"], "engine.py": "0" * 64})
     with pytest.raises(ResearchError, match="engine"):
         create_lock(PRE, now_ts=NOW, **p)
@@ -525,3 +534,42 @@ def test_the_run_refuses_stage_reports_that_changed_after_the_lock_before_the_fi
         assert fetch.calls == [] and not (repo / "cache").exists()
         p[key].write_text(original, encoding="utf-8")
     assert run(repo)["first_run"] is not None  # restored: runs
+
+
+# ----------------------------------------------------------------------------- only the committed reports are accepted
+
+
+@pytest.mark.parametrize("key,name", [("count_path", "stage-1"), ("walkforward_path", "stage-2")])
+def test_the_lock_takes_a_report_only_when_it_is_committed_in_head_byte_for_byte(repo, key, name):
+    p = paths(repo)
+    good = p[key].read_text(encoding="utf-8")
+    p[key].write_text(good + "\n ", encoding="utf-8")  # edited, not committed
+    with pytest.raises(ResearchError if key == "count_path" else HoldoutGError, match=f"the {name} report.*not byte for byte"):
+        create_lock(PRE, now_ts=NOW, **p)
+    p[key].write_text(good, encoding="utf-8")
+    git(repo, "rm", "-q", "--cached", "--", str(p[key].relative_to(repo)))  # on disk, but not in the index
+    git(repo, "commit", "-q", "-m", "untrack the report")
+    assert p[key].read_text(encoding="utf-8") == good
+    with pytest.raises(ResearchError if key == "count_path" else HoldoutGError, match=f"the {name} report.*not committed in git HEAD"):
+        create_lock(PRE, now_ts=NOW, **p)
+    assert not p["lock_path"].exists()
+    commit_reports(repo, p[key])  # committed again, as it is: accepted
+    assert create_lock(PRE, now_ts=NOW, **p)["n"] == 40
+
+
+@pytest.mark.parametrize("key,name", [("count_path", "stage-1"), ("walkforward_path", "stage-2")])
+def test_the_run_takes_a_report_only_when_it_is_committed_in_head_before_the_first_request(repo, key, name):
+    locked(repo)
+    p = paths(repo)
+    fetch = FakeFetch()
+    git(repo, "rm", "-q", "--cached", "--", str(p[key].relative_to(repo)))
+    git(repo, "commit", "-q", "-m", "untrack the report")  # the file on disk still has the lock's sha256
+    with pytest.raises(HoldoutGError, match=f"the {name} report.*not committed in git HEAD"):
+        run(repo, fetch=fetch)
+    original = p[key].read_text(encoding="utf-8")
+    p[key].write_text(original + "\n ", encoding="utf-8")
+    commit_reports(repo, p[key])  # HEAD now holds other bytes than the lock records
+    p[key].write_text(original, encoding="utf-8")  # the disk has the lock's bytes again
+    with pytest.raises(HoldoutGError, match=f"the {name} report.*not byte for byte"):
+        run(repo, fetch=fetch)
+    assert fetch.calls == [] and not (repo / "cache").exists()

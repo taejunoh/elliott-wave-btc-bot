@@ -100,3 +100,16 @@ def count_report(df: pd.DataFrame, entries: tuple[int, int, int, int] = (390, 23
     from ewbot.gtrend import count
 
     return count.build_report({n: count.CandidateCount({2019: e}, 0) for n, e in zip((20, 40, 55, 100), entries)}, df)
+
+
+def commit_reports(root, *paths) -> None:
+    """Force-add and commit ``paths`` (stage reports live under the ignored reports/ folder) in the repository at ``root``:
+    stages 2 and 3 accept only a report committed in HEAD, byte for byte."""
+    import subprocess
+
+    def run(*args: str) -> None:
+        subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True)
+
+    rels = [str(p.relative_to(root)) if hasattr(p, "relative_to") and p.is_absolute() else str(p) for p in paths]
+    run("add", "-f", "--", *rels)
+    run("commit", "-q", "-m", "record", "--", *rels)

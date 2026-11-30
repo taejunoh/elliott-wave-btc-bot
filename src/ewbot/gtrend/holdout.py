@@ -25,6 +25,7 @@ and slippage; return > 0 with the costs x 1.5; equity at 2026-09-21 00:00 UTC ab
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import subprocess
@@ -66,6 +67,7 @@ from ewbot.gtrend.research import (
     check_frozen,
     file_sha256,
     load_count_report,
+    read_committed,
     sides,
     verify_report,
 )
@@ -125,9 +127,9 @@ def config_record(n: int) -> dict[str, Any]:
 # ----------------------------------------------------------------------------- git and files
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+def _git(root: Path, *args: str, text: bool = True) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=60)
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=text, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         raise HoldoutGError(f"git is not available: {exc}") from exc
 
@@ -147,6 +149,17 @@ def committed_text(path: Path) -> str | None:
     """``path``'s content in git HEAD of the working tree it is in; None when it is not committed there."""
     folder, rel = _anchor(path)
     r = _git(folder, "show", f"HEAD:./{rel}")
+    return r.stdout if r.returncode == 0 else None
+
+
+def committed_bytes(path: Path) -> bytes | None:
+    """``path``'s exact bytes in git HEAD of the working tree it is in; None when it is not committed there, or when git
+    cannot be asked (a report that cannot be checked is not accepted)."""
+    folder, rel = _anchor(path)
+    try:
+        r = _git(folder, "show", f"HEAD:./{rel}", text=False)
+    except HoldoutGError:
+        return None
     return r.stdout if r.returncode == 0 else None
 
 
@@ -224,13 +237,12 @@ def create_lock(
                             "in HEAD, even though the file is gone): it is not written again; only the user can decide "
                             "otherwise")
     refuse_2024(pre2024)
-    count_rep, count_sha = load_count_report(count_path)
+    count_rep, count_sha = load_count_report(count_path)  # committed in HEAD and byte-identical, or refused
     check_frozen(count_rep)
     check_a_modules(count_rep)
-    if not wf_path.is_file():
-        raise HoldoutGError(f"{wf_path} not found: stage 2 (`ewbot gtrend walkforward`) comes first")
+    wf_bytes = read_committed(wf_path, "stage-2", "stage 2 (`ewbot gtrend walkforward`) comes first", HoldoutGError)
     try:
-        wf = json.loads(wf_path.read_text(encoding="utf-8"))
+        wf = json.loads(wf_bytes.decode("utf-8"))
     except ValueError as exc:
         raise HoldoutGError(f"{wf_path} is not JSON: {exc}") from exc
     n = verify_report(wf)
@@ -260,7 +272,7 @@ def create_lock(
         "a_modules": a_module_hashes(),
         "pre2024": {"rows": cov.rows, "missing_hours": cov.missing_hours, "sha256": data_sha},
         "count_sha256": count_sha,
-        "walkforward_sha256": file_sha256(wf_path),
+        "walkforward_sha256": hashlib.sha256(wf_bytes).hexdigest(),
         "holdout_start": HOLDOUT_START,
         "replay_anchor": REPLAY_ANCHOR,
         "last_bar_ts": last_bar,
@@ -440,6 +452,7 @@ def run_holdout(
     for label, report, key in (("stage-1", Path(count_path), "count_sha256"), ("stage-2", Path(walkforward_path), "walkforward_sha256")):
         if not report.is_file() or file_sha256(report) != lock[key]:
             raise HoldoutGError(f"the {label} report {report} is not the one the lock records ({key}): refusing before any fetch")
+        read_committed(report, label, "", HoldoutGError)  # also committed in HEAD, byte for byte
     refuse_dirty(path)
     refuse_2024(pre2024)
     if bars_sha256(pre2024) != lock["pre2024"]["sha256"]:

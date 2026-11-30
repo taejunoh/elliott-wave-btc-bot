@@ -200,20 +200,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_gc = g_sub.add_parser("count", parents=[g_cache],
                             help="stage 1, ONCE: entries per month of the 4 candidates, 2017-01..2023-12 (counts only)")
     p_gc.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
-    p_gc.add_argument("--out", type=Path, default=Path("reports/gtrend-count.json"))
     p_gc.add_argument("--confirm", action="store_true")
     p_gw = g_sub.add_parser("walkforward", parents=[g_cache], help="stage 2, ONCE: the walk-forward on 2017-2023")
-    p_gw.add_argument("--count-report", type=Path, default=Path("reports/gtrend-count.json"))
-    p_gw.add_argument("--out", type=Path, default=Path("reports/gtrend-walkforward.json"))
+    p_gw.add_argument("--count-report", type=Path, default=_G_COUNT_OUT)
     p_gw.add_argument("--confirm", action="store_true")
     p_gh = g_sub.add_parser("holdout", help="holdout-g.lock and the ONE-SHOT strategy-G holdout")
     gh_sub = p_gh.add_subparsers(dest="gh_cmd", required=True)
     p_ghl = gh_sub.add_parser("lock", parents=[g_cache], help="write holdout-g.lock from the two stage reports (commit it)")
-    p_ghl.add_argument("--count-report", type=Path, default=Path("reports/gtrend-count.json"))
-    p_ghl.add_argument("--walkforward-report", type=Path, default=Path("reports/gtrend-walkforward.json"))
+    p_ghl.add_argument("--count-report", type=Path, default=_G_COUNT_OUT)
+    p_ghl.add_argument("--walkforward-report", type=Path, default=_G_WALKFORWARD_OUT)
     p_ghr = gh_sub.add_parser("run", parents=[g_cache], help="run the holdout ONCE (the user's approval: --confirm)")
-    p_ghr.add_argument("--count-report", type=Path, default=Path("reports/gtrend-count.json"))
-    p_ghr.add_argument("--walkforward-report", type=Path, default=Path("reports/gtrend-walkforward.json"))
+    p_ghr.add_argument("--count-report", type=Path, default=_G_COUNT_OUT)
+    p_ghr.add_argument("--walkforward-report", type=Path, default=_G_WALKFORWARD_OUT)
     p_ghr.add_argument("--confirm", action="store_true")
     p_ghr.add_argument("--retry-after-technical-failure", action="store_true")
     return parser
@@ -1444,6 +1442,17 @@ def cmd_aeth(args: argparse.Namespace) -> int:
 
 # ----------------------------------------------------------------------------- strategy G (Plan 9)
 # ewbot.gtrend is imported inside these handlers only: `ewbot live …` and `ewbot paper …` never load it.
+# A stage writes its report to ONE fixed path (no --out), under the project root whatever the working folder is, so the
+# "ran once" guard looks at the path the next stage reads. The --count-report / --walkforward-report defaults are relative
+# (the working folder) and every report read from them must be committed in git HEAD anyway.
+_G_COUNT_OUT = Path("reports/gtrend-count.json")
+_G_WALKFORWARD_OUT = Path("reports/gtrend-walkforward.json")
+
+
+def _g_report_out(rel: Path) -> Path:
+    from ewbot.gtrend.holdout import PROJECT_ROOT
+
+    return PROJECT_ROOT / rel
 
 
 def _g_unconfirmed(args: argparse.Namespace, what: str) -> bool:
@@ -1481,16 +1490,17 @@ def _g_count(args: argparse.Namespace) -> int:
 
     if _g_unconfirmed(args, "stage 1 of strategy G"):
         return 2
-    _g_refuse_rerun(args.out, "stage 1")
+    out = _g_report_out(_G_COUNT_OUT)
+    _g_refuse_rerun(out, "stage 1")
     try:
         df = _g_pre2024(args)
         rep = build_report(run_count(df, args.workers), df)
     except DataWindowError as exc:
         _refuse(str(exc))
-    _b_write_json(args.out, rep)
+    _b_write_json(out, rep)
     for line in report_lines(rep):
         print(line)
-    print(f"json: {args.out}")
+    print(f"json: {out}")
     return 0
 
 
@@ -1500,16 +1510,17 @@ def _g_walkforward(args: argparse.Namespace) -> int:
 
     if _g_unconfirmed(args, "stage 2 of strategy G"):
         return 2
-    _g_refuse_rerun(args.out, "stage 2")
+    out = _g_report_out(_G_WALKFORWARD_OUT)
+    _g_refuse_rerun(out, "stage 2")
     try:
         count_rep, count_sha = load_count_report(args.count_report)
         rep = walk_forward(_g_pre2024(args), count_rep, count_sha)
     except (DataWindowError, ResearchError) as exc:
         _refuse(str(exc))
-    _b_write_json(args.out, rep)
+    _b_write_json(out, rep)
     for line in report_lines(rep):
         print(line)
-    print(f"json: {args.out}")
+    print(f"json: {out}")
     return 0
 
 

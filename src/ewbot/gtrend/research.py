@@ -58,18 +58,38 @@ def file_sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def load_count_report(path: Path) -> tuple[dict[str, Any], str]:
-    """(stage 1's report, the sha256 of the file's bytes)."""
+def read_committed(path: Path, what: str, hint: str = "", exc: type[ValueError] = ResearchError) -> bytes:
+    """The bytes of the stage report at ``path``, accepted only when the file is committed in git HEAD and is byte for byte the
+    committed version. A stage report that was rewritten (a rerun written to another path, or edited) is refused with ``exc``;
+    so is one git cannot be asked about. ``what`` names it in the message ("stage-1", "stage-2")."""
+    from ewbot.gtrend.holdout import committed_bytes  # imported here: holdout.py imports this module
+
     p = Path(path)
     if not p.is_file():
-        raise ResearchError(f"{p} not found: stage 1 (`ewbot gtrend count`) comes first")
+        raise exc(f"{p} not found" + (f": {hint}" if hint else ""))
+    head = committed_bytes(p)
+    if head is None:
+        raise exc(f"the {what} report {p} is not committed in git HEAD (or git cannot be asked): only the committed report of "
+                  "the one run is accepted (commit it right after its run: git add -f, then git commit)")
+    data = p.read_bytes()
+    if data != head:
+        raise exc(f"the {what} report {p} is not byte for byte the version committed in git HEAD: only the committed report "
+                  "of the one run is accepted")
+    return data
+
+
+def load_count_report(path: Path) -> tuple[dict[str, Any], str]:
+    """(stage 1's report, the sha256 of the file's bytes). The file must be committed in git HEAD and byte-identical to the
+    committed version, so a stage-1 report written by a second run (to another path) is not accepted."""
+    p = Path(path)
+    data = read_committed(p, "stage-1", "stage 1 (`ewbot gtrend count`) comes first")
     try:
-        rep = json.loads(p.read_text(encoding="utf-8"))
+        rep = json.loads(data.decode("utf-8"))
     except ValueError as exc:
         raise ResearchError(f"{p} is not JSON: {exc}") from exc
     if not isinstance(rep, dict) or rep.get("kind") != COUNT_KIND:
         raise ResearchError(f"{p} is not a strategy-G stage-1 report")
-    return rep, file_sha256(p)
+    return rep, hashlib.sha256(data).hexdigest()
 
 
 def check_frozen(count_report: Mapping[str, Any]) -> None:
