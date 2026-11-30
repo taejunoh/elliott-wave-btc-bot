@@ -81,6 +81,17 @@
   "sha256": "3fd1d81929dd5cbc4693f2b16ecadb32aa6016795ea86d68564db01154036569",
   "locked_at": "2026-11-30T22:26:30+00:00",
   "git_head": "e46f977ef32f5df5a85f15fa793b48afcb5385f3",
-  "attempts": [],
+  "attempts": [
+    {
+      "started": "2026-11-30T22:27:01+00:00",
+      "data": {
+        "start_ts": 1704067200,
+        "last_bar_ts": 1796072400,
+        "rows": 25558,
+        "missing_hours": 0,
+        "sha256": "1f32c8bbfaf122b63ccb0aa9c158bf3d04998177e3bd82a2bada988bc58e806a"
+      }
+    }
+  ],
   "first_run": null
 }
