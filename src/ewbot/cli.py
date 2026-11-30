@@ -14,7 +14,11 @@ ledger (paper-b branch); its research commands never read a bar from 2024-01-01 
 `aeth fetch | stage1 | holdout lock | holdout run | paper run | paper status` (Plan 5a) is A-ETH (ewbot.aeth):
 strategy A, frozen, on ETH-USD with its own 1h cache, stage-1 record (aeth-stage1.json), lock (holdout-aeth.lock)
 and ledger (paper-aeth branch); like `paper` it has no strategy or config options, and ewbot.aeth is imported only
-inside its handlers, so `ewbot live …` and `ewbot paper …` never load it."""
+inside its handlers, so `ewbot live …` and `ewbot paper …` never load it.
+`gtrend count | walkforward | holdout lock | holdout run` (Plan 9) is strategy G (ewbot.gtrend): strategy E's channel
+breakout on 4h bars, on A's BTC 1h cache before 2024 and, after holdout-g.lock, on its own file of bars from 2024 on. Each
+stage runs once and needs --confirm; no option changes a rule, a candidate, a window or a bar; ewbot.gtrend is imported
+only inside its handlers."""
 
 from __future__ import annotations
 
@@ -188,6 +192,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_epr.add_argument("--ledger-dir", type=Path, required=True)
     p_eps = ep_sub.add_parser("status", help="print the paper-A-ETH ledger's status (read-only, no network)")
     p_eps.add_argument("--ledger-dir", type=Path, required=True)
+
+    p_g = sub.add_parser("gtrend", help="strategy G (Plan 9): 4h channel breakout - count, walk-forward, one-shot holdout")
+    g_sub = p_g.add_subparsers(dest="g_cmd", required=True)
+    g_cache = argparse.ArgumentParser(add_help=False)
+    g_cache.add_argument("--cache-dir", type=Path, default=Path("data/cache"))
+    p_gc = g_sub.add_parser("count", parents=[g_cache],
+                            help="stage 1, ONCE: entries per month of the 4 candidates, 2017-01..2023-12 (counts only)")
+    p_gc.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    p_gc.add_argument("--out", type=Path, default=Path("reports/gtrend-count.json"))
+    p_gc.add_argument("--confirm", action="store_true")
+    p_gw = g_sub.add_parser("walkforward", parents=[g_cache], help="stage 2, ONCE: the walk-forward on 2017-2023")
+    p_gw.add_argument("--count-report", type=Path, default=Path("reports/gtrend-count.json"))
+    p_gw.add_argument("--out", type=Path, default=Path("reports/gtrend-walkforward.json"))
+    p_gw.add_argument("--confirm", action="store_true")
+    p_gh = g_sub.add_parser("holdout", help="holdout-g.lock and the ONE-SHOT strategy-G holdout")
+    gh_sub = p_gh.add_subparsers(dest="gh_cmd", required=True)
+    p_ghl = gh_sub.add_parser("lock", parents=[g_cache], help="write holdout-g.lock from the two stage reports (commit it)")
+    p_ghl.add_argument("--count-report", type=Path, default=Path("reports/gtrend-count.json"))
+    p_ghl.add_argument("--walkforward-report", type=Path, default=Path("reports/gtrend-walkforward.json"))
+    p_ghr = gh_sub.add_parser("run", parents=[g_cache], help="run the holdout ONCE (the user's approval: --confirm)")
+    p_ghr.add_argument("--count-report", type=Path, default=Path("reports/gtrend-count.json"))
+    p_ghr.add_argument("--walkforward-report", type=Path, default=Path("reports/gtrend-walkforward.json"))
+    p_ghr.add_argument("--confirm", action="store_true")
+    p_ghr.add_argument("--retry-after-technical-failure", action="store_true")
     return parser
 
 
@@ -1414,6 +1442,109 @@ def cmd_aeth(args: argparse.Namespace) -> int:
     return {"fetch": _e_fetch, "stage1": _e_stage1}[args.e_cmd](args)
 
 
+# ----------------------------------------------------------------------------- strategy G (Plan 9)
+# ewbot.gtrend is imported inside these handlers only: `ewbot live …` and `ewbot paper …` never load it.
+
+
+def _g_unconfirmed(args: argparse.Namespace, what: str) -> bool:
+    if args.confirm:
+        return False
+    print(f"refusing: {what} runs once, after the user's approval: re-run with --confirm", file=sys.stderr)
+    return True
+
+
+def _g_pre2024(args: argparse.Namespace) -> pd.DataFrame:
+    """A's cached BTC bars before 2024-01-01 (load_btc_1h filters the rest out while reading and checks the window)."""
+    from ewbot.gtrend.data import cache_file, load_btc_1h
+
+    path = cache_file(args.cache_dir)
+    if not path.exists():
+        raise SystemExit(f"1h cache not found: {path} - strategy G reads A's BTC cache and never fetches bars before 2024")
+    return load_btc_1h(args.cache_dir)
+
+
+def _g_count(args: argparse.Namespace) -> int:
+    from ewbot.gtrend.count import build_report, report_lines, run_count
+    from ewbot.gtrend.data import DataWindowError
+
+    if _g_unconfirmed(args, "stage 1 of strategy G"):
+        return 2
+    if args.out.exists():
+        _refuse(f"{args.out} exists: stage 1 of strategy G has run, and it runs once")
+    try:
+        df = _g_pre2024(args)
+        rep = build_report(run_count(df, args.workers), df)
+    except DataWindowError as exc:
+        _refuse(str(exc))
+    _b_write_json(args.out, rep)
+    for line in report_lines(rep):
+        print(line)
+    print(f"json: {args.out}")
+    return 0
+
+
+def _g_walkforward(args: argparse.Namespace) -> int:
+    from ewbot.gtrend.data import DataWindowError
+    from ewbot.gtrend.research import ResearchError, load_count_report, report_lines, walk_forward
+
+    if _g_unconfirmed(args, "stage 2 of strategy G"):
+        return 2
+    if args.out.exists():
+        _refuse(f"{args.out} exists: stage 2 of strategy G has run, and it runs once")
+    try:
+        count_rep, count_sha = load_count_report(args.count_report)
+        rep = walk_forward(_g_pre2024(args), count_rep, count_sha)
+    except (DataWindowError, ResearchError) as exc:
+        _refuse(str(exc))
+    _b_write_json(args.out, rep)
+    for line in report_lines(rep):
+        print(line)
+    print(f"json: {args.out}")
+    return 0
+
+
+def _g_holdout_lock(args: argparse.Namespace) -> int:
+    from ewbot.gtrend import holdout as gh
+    from ewbot.gtrend.data import DataWindowError, LockError
+    from ewbot.gtrend.research import ResearchError
+
+    try:
+        lock = gh.create_lock(_g_pre2024(args), now_ts=int(time.time()), count_path=args.count_report,
+                              walkforward_path=args.walkforward_report, lock_path=gh.LOCK_PATH)
+    except (DataWindowError, LockError, ResearchError, gh.HoldoutGError) as exc:
+        _refuse(str(exc))
+    print(f"holdout-g.lock written: {gh.LOCK_PATH} (sha256 {lock['sha256'][:12]}, N={lock['n']}, last bar "
+          f"{time.strftime('%Y-%m-%d %H:%M', time.gmtime(lock['last_bar_ts']))} UTC).\n"
+          "Commit it NOW, before the holdout runs:\n"
+          f'  git add "{gh.LOCK_PATH}"\n  git commit -m "chore(gtrend): lock the strategy-G holdout {lock["sha256"][:12]}"')
+    return 0
+
+
+def _g_holdout_run(args: argparse.Namespace) -> int:
+    from ewbot.gtrend import holdout as gh
+    from ewbot.gtrend.data import DataWindowError, LockError
+    from ewbot.gtrend.research import ResearchError
+
+    if _g_unconfirmed(args, "the strategy-G holdout"):
+        return 2
+    try:
+        lock = gh.run_holdout(_g_pre2024(args), confirm=True, cache_dir=args.cache_dir, count_path=args.count_report,
+                              walkforward_path=args.walkforward_report, lock_path=gh.LOCK_PATH,
+                              retry=args.retry_after_technical_failure)
+    except (DataWindowError, LockError, ResearchError, gh.HoldoutGError) as exc:
+        _refuse(str(exc))
+    for line in gh.result_lines(lock):
+        print(line)
+    print(f"result in {gh.LOCK_PATH} first_run; the attempt and the result are committed (2 commits)")
+    return 0
+
+
+def cmd_gtrend(args: argparse.Namespace) -> int:
+    if args.g_cmd == "holdout":
+        return _g_holdout_lock(args) if args.gh_cmd == "lock" else _g_holdout_run(args)
+    return {"count": _g_count, "walkforward": _g_walkforward}[args.g_cmd](args)
+
+
 _COMMANDS = {
     "fetch": cmd_fetch,
     "backtest": cmd_backtest,
@@ -1424,6 +1555,7 @@ _COMMANDS = {
     "live": cmd_live,
     "stratb": cmd_stratb,
     "aeth": cmd_aeth,
+    "gtrend": cmd_gtrend,
 }
 
 
