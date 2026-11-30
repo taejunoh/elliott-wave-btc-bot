@@ -80,3 +80,23 @@ def flip_path() -> pd.DataFrame:
     """Long from bar 21 at 110 (stop 90), then a close at 91 on bar 25, below both channels (95): flip at bar 26's open, 92.
     Without costs: 1000 contracts long, -180; 915 contracts short, closed at the end at 92. Two entries for N = 20."""
     return frame(*long_setup(), *[quiet(i, 110.0) for i in range(21, 25)], bar4(25, 110.0, 115.0, 90.5, 91.0), quiet(26, 92.0))
+
+
+def random_walk(start_ts: int, end_ts: int, seed: int = 7, price: float = 1_000.0) -> pd.DataFrame:
+    """Seeded hourly bars on [start_ts, end_ts): a synthetic path for the tests of stages 2 and 3. No market data."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    ts = np.arange(start_ts, end_ts, H, dtype=np.int64)
+    close = price * np.exp(np.cumsum(rng.normal(0.00002, 0.008, ts.size)))
+    open_ = np.concatenate([[price], close[:-1]])
+    high = np.maximum(open_, close) * (1.0 + np.abs(rng.normal(0.0, 0.002, ts.size)))
+    low = np.minimum(open_, close) * (1.0 - np.abs(rng.normal(0.0, 0.002, ts.size)))
+    return pd.DataFrame({"ts": ts, "open": open_, "high": high, "low": low, "close": close, "volume": 1.0})
+
+
+def count_report(df: pd.DataFrame, entries: tuple[int, int, int, int] = (390, 234, 204, 132)) -> dict:
+    """A stage-1 report for ``df`` with the given entries of N = 20, 40, 55, 100 (hand-made counts; the real hashes)."""
+    from ewbot.gtrend import count
+
+    return count.build_report({n: {2019: e} for n, e in zip((20, 40, 55, 100), entries)}, df)
