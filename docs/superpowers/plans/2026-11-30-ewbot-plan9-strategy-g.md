@@ -4912,5 +4912,12 @@ Expected: `True PROCEED [...]` 또는 `True STOP []`
 사용자에게 보고할 것: 후보별 건수와 월평균, 중앙값, 판정, ②로 가는 후보, 캐시의 행 수와 빠진 시간, 동결된 세 파일의 해시, 보고서의 sha256. 그리고 다음을 분명히 말한다.
 
 - **②(워크포워드)와 ③(잠금, 홀드아웃)은 이 계획에서 실행하지 않았다.** PROCEED이면 ②는 사용자가 승인한 뒤 `uv run ewbot gtrend walkforward --confirm --cache-dir "$CACHE"`로 한 번 실행한다. ③은 ②가 통과하고 사용자가 다시 승인한 뒤에 한다.
+- **②를 실행한 직후(결과를 본 뒤 어떤 파일도 고치기 전에) 보고서를 커밋한다.** `reports/`는 `.gitignore`에 있으므로 Task 9의 ① 보고서와 같이 `-f`가 필요하다. 이 커밋이 "한 번만"을 지키는 장치의 일부다: `ewbot gtrend count`와 `walkforward`는 보고서가 git 이력에 한 번이라도 올라간 적이 있으면(파일을 지웠어도) 계산 전에 거부한다.
+  ```bash
+  shasum -a 256 reports/gtrend-walkforward.json
+  git add -f reports/gtrend-walkforward.json
+  git commit -m "chore(gtrend): record stage 2 (walk-forward) of strategy G"
+  ```
+  ②의 보고서는 실행 시점의 `gtrend/*.py` 전부의 sha256(`gtrend_code`)을 적는다. 잠금(`holdout lock`)은 그 값이 지금의 `gtrend/*.py`와 같을 때만 만들어지므로, ② 뒤에 `research.py`를 포함한 어떤 `gtrend/*.py`든 고치고 ②를 다시 실행해 더 나은 결과를 남길 수는 없다. 그러므로 ②를 실행한 뒤에는 `src/ewbot/gtrend/`의 파일을 고치지 않고, 고쳐야 하면 사용자에게 보고한다. ①의 보고서에 적힌 전략 A 모듈의 해시(`a_modules`)가 ② 실행 시점과 다르면 ②는 실행되지 않는다.
 - STOP이면 G는 끝났고 다음 단계는 없다.
 - 이제부터 `src/ewbot/gtrend/config.py`, `rules.py`, `engine.py`는 바꾸지 않는다. 버그를 찾으면 고치지 않고 사용자에게 보고한다.
