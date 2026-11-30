@@ -29,14 +29,14 @@
 10. 각 단계는 한 번만 실행한다. 결과를 사용자에게 보고하고, 다음 단계는 사용자가 승인한 뒤에 한다.
 
 ### 범위
-- 포함: `strateg/` 연구 코드, 횟수 점검(①), 워크포워드(②), 잠금, 홀드아웃 1회(③).
+- 포함: `gtrend/` 연구 코드, 횟수 점검(①), 워크포워드(②), 잠금, 홀드아웃 1회(③).
 - 제외: 모의매매 실행기, 실거래 연결, A와 한 계좌를 같이 쓰는 방법. ③을 통과하면 사용자가 방향을 정한 뒤 별도 명세로 한다.
 - 변경 금지:
   - A의 지문 대상: `types.py`, `config.py`, `indicators.py`, `data/candles.py`, `waves/`, `strategy/`, `engine/`, `execution/`, `risk/`. 이 폴더에 새 파일을 더하는 것도 포함한다.
   - `paper/`, `live/`, `backtest/`, `stratb/`, `paperb/`, `aeth/`.
   - `holdout.lock`, `holdout-aeth.lock`, `paper.yml`, `ci.yml`, 기존 캐시 파일(`data/cache/`의 모든 파일).
   - 지금 돌아가는 A의 모의매매와 실거래 런타임은 건드리지 않고 재시작하지 않는다.
-- `strateg/`는 A의 `strategy/`(지문 대상)와 이름이 비슷하다. 다른 폴더다. G의 파일은 `strateg/`와 `tests/strateg/`에만 둔다.
+- 폴더 이름은 A의 `strategy/`(지문 대상)와 헷갈리지 않게 `gtrend/`로 한다. G의 파일은 `gtrend/`와 `tests/gtrend/`에만 둔다.
 
 ### 연구 정직성에 관한 한계 (선택 편향)
 이 시험은 깨끗한 표본 외 시험이 아니다. 알고 시작하는 것을 모두 적는다.
@@ -102,7 +102,7 @@
 
 - 수수료 0.114%는 2026-11-06 실거래 시험 거래의 실측값이다(1계약 한쪽 0.869달러, 거래 금액 759달러). E가 쓴 `CostParams` 기본값 0.05%는 쓰지 않는다.
 - 계약당 최소 수수료는 적용하지 않는다(A와 같음).
-- A의 비용 모델은 숏이 펀딩을 받는다. G는 하락을 숏으로 따라가는 전략이라 이 가정이 성적을 부풀릴 수 있어 0으로 둔다. `CostParams`는 바꾸지 않고 `strateg/engine.py`에서 처리한다.
+- A의 비용 모델은 숏이 펀딩을 받는다. G는 하락을 숏으로 따라가는 전략이라 이 가정이 성적을 부풀릴 수 있어 0으로 둔다. `CostParams`는 바꾸지 않고 `gtrend/engine.py`에서 처리한다.
 - 1.5배는 전략 B의 방식(`scale_costs`)대로 수수료와 슬리피지에만 곱하고 펀딩은 그대로 둔다.
 - 비교 대상인 매수 후 보유는 A의 `buy_hold`(현물, 펀딩 없음)에 같은 수수료와 슬리피지를 넣어 계산한다.
 
@@ -119,7 +119,7 @@
 ## 3. 구조
 
 ```
-src/ewbot/strateg/
+src/ewbot/gtrend/
   config.py    고정값: 봉 길이, 후보 N, ATR, 위험, 비용, 시작 자본, 구간, 합격선
   rules.py     4시간봉 묶기, 채널, ATR, 판단 (순수 함수)
   engine.py    1시간봉 시뮬레이션, 숏 펀딩 0, 시간당 진행 곡선
@@ -127,16 +127,16 @@ src/ewbot/strateg/
   count.py     ① 횟수 점검 (수익 값 없음)
   research.py  ② 워크포워드 (①을 통과한 뒤 작성)
   holdout.py   ③ 잠금과 1회 실행 (②를 통과한 뒤 작성)
-tests/strateg/
+tests/gtrend/
 holdout-g.lock
 CLI  ewbot strateg count | walkforward | holdout lock | holdout run
 ```
 
-- 출발점은 E의 코드다. 브랜치 `docs/strategy-e`의 커밋 `1ef956f`에 있는 `src/ewbot/strate/`(`config.py`, `rules.py`, `engine.py`, `data.py`, `count.py`)와 `tests/strate/`를 `strateg/`로 복사해 고친다. master에는 `strate/`가 없다. E의 브랜치는 고치지 않는다.
+- 출발점은 E의 코드다. 브랜치 `docs/strategy-e`의 커밋 `1ef956f`에 있는 `src/ewbot/strate/`(`config.py`, `rules.py`, `engine.py`, `data.py`, `count.py`)와 `tests/strate/`를 `gtrend/`로 복사해 고친다. master에는 `strate/`가 없다. E의 브랜치는 고치지 않는다.
 - E의 코드에서 바뀌는 것: 판단 봉(일봉 → 4시간봉), 비용 값, 숏 펀딩, 시작 자본을 인자로 받는 것, 구간과 합격선. 1시간봉 처리 순서와 판단 함수의 논리는 그대로다.
 - 모듈은 A의 `aggregate_4h`, `fill_gaps`, `to_bars`, `futures_closed`, `entry_blackout`, `atr_series`, `fee`, `slip`, `size_contracts`, `compute_metrics`, `folds`, `buy_hold`를 import만 한다. 파동과 전략 코드는 쓰지 않는다.
 - 명령에는 규칙, 후보, 구간, 합격선을 바꾸는 옵션을 두지 않는다. 모두 `config.py`의 상수다.
-- 정적 가드: `allow_holdout`, `include_holdout`, `unlock_2024`, `check_before_holdout`, `_map_tasks`, `_init_worker`를 쓰지 않는다. 2024 이후를 여는 키워드는 G만의 `unlock_holdout_g`이고 `strateg/holdout.py`에서만 쓴다. 새 워크플로는 만들지 않는다.
+- 정적 가드: `allow_holdout`, `include_holdout`, `unlock_2024`, `check_before_holdout`, `_map_tasks`, `_init_worker`를 쓰지 않는다. 2024 이후를 여는 키워드는 G만의 `unlock_holdout_g`이고 `gtrend/holdout.py`에서만 쓴다. 새 워크플로는 만들지 않는다.
 - ②와 ③에 쓰는 상수(구간, 학습 창 최소 건수, 합격선, 1.5배 비용)와 엔진 기능(시작 자본 인자, 누적 낙폭 30% 멈춤)도 ① 전에 `config.py`와 `engine.py`에 넣고 테스트한다.
 - **①을 실행한 뒤에는 `config.py`, `rules.py`, `engine.py`를 바꾸지 않는다.** ①의 보고서에 세 파일의 해시를 적고, ②와 ③은 해시가 같을 때만 실행한다. 버그를 찾으면 고치지 않고 사용자에게 보고하며, 어떻게 할지는 사용자가 정한다.
 
@@ -185,7 +185,7 @@ CLI  ewbot strateg count | walkforward | holdout lock | holdout run
 ### 5.3 ③ 잠금과 홀드아웃 1회
 **잠금**
 - `holdout-g.lock`은 2024 이후 봉을 읽기 전에 ②의 보고서에서만 만든다.
-- 담는 것: 최종 후보 N, 전체 설정(규칙의 고정값, 위험, 기본 비용과 1.5배 비용, 손실 한도), `strateg/` 코드 해시, import하는 A 모듈의 해시, 2024년 이전 봉의 해시, ①과 ②의 보고서 해시, 시작일, 준비 기간 시작점, `last_bar_ts`, 합격 기준 6번의 시각(2026-09-21 00:00 UTC), 합격 기준, 다이제스트.
+- 담는 것: 최종 후보 N, 전체 설정(규칙의 고정값, 위험, 기본 비용과 1.5배 비용, 손실 한도), `gtrend/` 코드 해시, import하는 A 모듈의 해시, 2024년 이전 봉의 해시, ①과 ②의 보고서 해시, 시작일, 준비 기간 시작점, `last_bar_ts`, 합격 기준 6번의 시각(2026-09-21 00:00 UTC), 합격 기준, 다이제스트.
 - `last_bar_ts`는 잠금을 만드는 시각에 이미 끝난 마지막 1시간봉의 시작 시각이다. 시계로 정하고 데이터를 읽지 않는다. 2026-11-21 23:00 UTC보다 앞이면 잠금을 거부한다.
 - 작업 트리가 깨끗해야 하고, 잠금을 커밋한다.
 
