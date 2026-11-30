@@ -261,3 +261,4 @@ CLI  ewbot gtrend count | walkforward | holdout lock | holdout run
 ## 9. 진행 기록
 
 - 2026-11-30: 명세 작성. 실행한 단계는 없다. G의 코드도 아직 없다.
+- 2026-11-30: ① 횟수 점검을 한 번 실행했다(`uv run ewbot gtrend count --confirm`, 코드 커밋 `e677715`, 1시간봉 61301개, 빠진 시간 43시간). N = 20, 40, 55, 100의 진입은 411, 229, 190, 110건(월 4.89, 2.73, 2.26, 1.31건)이다. 중앙값 209.5건, 월 2.494건 ≥ 84건. 판정: **PROCEED.** ②의 후보는 N = 20, 40, 55, 100이다. 수익은 계산하지도 보지도 않았다. `config.py`, `rules.py`, `engine.py`는 이 실행부터 동결한다(sha256 앞 12자리: f49fcd5801db, 0f530b80a19f, ff059e04cc76). 보고서 `reports/gtrend-count.json`의 sha256은 e291d1e161835de5365820182ec0d4bd9a85a9d61ae5894597a545ece9039771이다. ②는 사용자 승인 뒤에 실행한다.
