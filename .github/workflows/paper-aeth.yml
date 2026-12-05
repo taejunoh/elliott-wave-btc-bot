@@ -100,8 +100,8 @@ jobs:
             exit 0
           fi
           text="[ewbot paper-A-ETH] 실패 · 단계 workflow (checkout / setup / sync / timeout / push) · ${JOB_STATUS}"$'\n'"로그: ${EWBOT_RUN_URL}"
-          curl -sS --fail-with-body --retry 3 --max-time 20 -X POST \
+          curl -sS --fail-with-body --output /dev/null --retry 3 --max-time 20 -X POST \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
             --data-urlencode "text=${text}"
-          echo
+          echo "Telegram failure alert sent"

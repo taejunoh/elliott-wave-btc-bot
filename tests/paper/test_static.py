@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
+import subprocess
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from urllib.parse import parse_qs
 
 import pytest
 import yaml
@@ -249,8 +254,71 @@ def test_failure_alert_step():
     assert alert["id"] == "alert" and alert["if"] == "failure() || cancelled()"  # timeouts cancel
     run = alert["run"]
     assert "EWBOT_FAILURE_MARKER" in run and "sendMessage" in run
-    assert "curl" in run and "--fail-with-body" in run and "/dev/null" not in run  # keep Telegram's error
+    assert "curl" in run and "--fail-with-body" in run and "--output /dev/null" in run
     assert "set -x" not in run and "echo \"${TELEGRAM_BOT_TOKEN" not in run and "echo $TELEGRAM" not in run
+
+
+@pytest.mark.parametrize("workflow", ["paper.yml", "paper-b.yml", "paper-aeth.yml"])
+@pytest.mark.parametrize(("http_status", "exit_code"), [(200, 0), (400, 22), (None, 52)])
+def test_telegram_alert_sends_without_logging_the_response(tmp_path, workflow, http_status, exit_code):
+    definition = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
+    (job,) = definition["jobs"].values()
+    command = _step(job["steps"], "alert")["run"]
+    requests = []
+    synthetic_name = "Regression Fixture Person"
+    response = json.dumps({
+        "ok": http_status == 200,
+        "result": {"chat": {"first_name": synthetic_name}},
+        "description": synthetic_name,
+    }).encode()
+
+    class TelegramStub(BaseHTTPRequestHandler):
+        def do_POST(self):
+            form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            requests.append((self.path, form))
+            if http_status is None:
+                return  # close the connection without an HTTP response
+            self.send_response(http_status)
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), TelegramStub) as server:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        runner = Thread(target=server.serve_forever, daemon=True)
+        runner.start()
+        try:
+            assert command.count("https://api.telegram.org") == 1
+            result = subprocess.run(
+                ["bash", "-c", command.replace("https://api.telegram.org", origin)],
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "NO_PROXY": "127.0.0.1",
+                    "TELEGRAM_BOT_TOKEN": "synthetic-bot",
+                    "TELEGRAM_CHAT_ID": "synthetic-chat",
+                    "EWBOT_FAILURE_MARKER": str(tmp_path / "nothing-sent"),
+                    "EWBOT_RUN_URL": "https://example.invalid/run",
+                    "JOB_STATUS": "failure",
+                },
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        finally:
+            server.shutdown()
+            runner.join()
+
+    assert result.returncode == exit_code
+    assert synthetic_name not in result.stdout + result.stderr
+    assert ("Telegram failure alert sent" in result.stdout) is (http_status == 200)
+    (path, form), = requests
+    assert path == "/botsynthetic-bot/sendMessage"
+    assert form["chat_id"] == ["synthetic-chat"]
+    assert "https://example.invalid/run" in form["text"][0]
 
 
 def test_failure_alert_curl_finishes_within_its_step_timeout():
