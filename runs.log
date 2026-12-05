@@ -1761,3 +1761,4 @@
 2026-12-05T06:38:05+00:00	ok	last_bar=2026-12-05T05:00+00:00	data=a5bcc2f2f981	trades=36/50	epoch=1	new_decisions=0
 2026-12-05T06:55:19+00:00	ok	last_bar=2026-12-05T05:00+00:00	data=a5bcc2f2f981	trades=36/50	epoch=1	new_decisions=0
 2026-12-05T07:38:15+00:00	ok	last_bar=2026-12-05T06:00+00:00	data=5fb454e0eb3f	trades=36/50	epoch=1	new_decisions=0
+2026-12-05T08:38:06+00:00	ok	last_bar=2026-12-05T07:00+00:00	data=745bb56117eb	trades=36/50	epoch=1	new_decisions=0
