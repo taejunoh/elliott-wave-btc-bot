@@ -146,8 +146,6 @@ from ewbot.live.pricing import (
     EQUITY_READS_AGREE,
     EQUITY_SIZING_BAND,
     FULL_CAP_CONTRACTS,
-    FULL_FLOOR,
-    FULL_MIN_ONE_MAX_RISK,
     FULL_RISK,
     MARGIN_ENTRY_MAX,
     BasisOutOfBand,
@@ -252,8 +250,9 @@ AUDIT_PENDING_KEY = "audit_pending"  # mismatches a lag could explain, seen in t
 # trades it read, "error": why the last try could not evaluate, "error_ts"}; the resumes the rule allowed, each
 # {"n", "ts", "cum"}; the last frequency review with "as_of" and "error"
 EDGE_KEY = "edge_rule"
-# a FULL one-contract floor entry that was sent and not said yet (the `_entry_floor` record of its signal): said by the
-# pass that first sees the trade - the one that entered, or a later one that read the fill
+# LEGACY (the FULL one-contract floor was retired 2026-12-09; nothing writes this any more): a floor entry that live-v8 sent
+# and had not said yet, kept under its signal in a journal from live-v8. Said once by the pass that first sees that trade
+# (`_record_entry_floor`); an old journal's ENTRY_FLOOR events are only history
 ENTRY_FLOOR_KEY = "entry_floor"
 EDGE_RESUMES_KEY = "edge_resumes"
 EDGE_FREQ_KEY = "edge_freq"
@@ -423,7 +422,6 @@ class LiveRuntime:
         self.sessions = SessionWatch()
         self.target: Target | None = None
         self._entry_reduction: dict[str, Any] | None = None  # the last _entry_size's FULL margin reduction, if any
-        self._entry_floor: dict[str, Any] | None = None  # the last _entry_size's FULL one-contract floor entry, if any
         self.foreign_now = False  # the pass running read an order of someone else's (it holds FULL's size before the journal does)
         self.frame: pd.DataFrame | None = None  # the candles of the last cycle (the audit's DATA_REVISION check)
         self.product: ProductSpec | None = None
@@ -577,7 +575,6 @@ class LiveRuntime:
 
     def _entry_size(self, now: float, ratio: float | None, session_open: bool) -> tuple[int, str | None]:
         self._entry_reduction = None  # set below only when this call reduces a FULL entry to the margin maximum
-        self._entry_floor = None  # set below only when this call sizes FULL's one-contract floor (pricing.FULL_FLOOR)
         t = self.target
         if t is None or t.entry is None:
             return 0, None
@@ -639,11 +636,6 @@ class LiveRuntime:
                                      "risk": FULL_RISK.risk_pct, "equity": equity,
                                      "risk_per_contract": risk_per_contract(entry, stop, self.cfg.costs)}
             return fit, None
-        if stage == "FULL" and why == FULL_FLOOR:
-            # user decision 2026-11-18: the 10% risk sized no contract and one contract's risk is within 20% of the account
-            self._entry_floor = {"signal_ts": e.signal_ts, "stage": stage, "direction": e.direction, "equity": equity,
-                                 "risk": FULL_RISK.risk_pct, "risk_mult": e.risk_mult, "limit": FULL_MIN_ONE_MAX_RISK,
-                                 "risk_per_contract": risk_per_contract(entry, stop, self.cfg.costs)}
         return n, None
 
     def _sizing_equity(self, first: float, signal_ts: int, now: float) -> tuple[float | None, str | None]:
@@ -680,17 +672,10 @@ class LiveRuntime:
                              f"[잔고 조회 이상] {head}: 세 번 읽은 값 ({shown})의 중앙값 {median:,.2f} USD로 크기를 정함")
         return median, None
 
-    def _note_entry_floor(self, f: dict[str, Any]) -> None:
-        """A floor entry is about to be sent: its record is kept in the journal under its signal until it is said."""
-        self.journal.put(ENTRY_FLOOR_KEY, f)
-
     def _record_entry_floor(self, now: float) -> None:
-        """A FULL entry of one contract where the risk size was none (pricing.FULL_FLOOR): journaled and alerted once per
-        signal, by the first pass that sees its trade - the pass that sent it, or a later one when the fill could not be
-        read at once (`ENTRY_UNCONFIRMED`; the note is in the journal, so across a restart too). It states the real risk
-        of that contract, risk_per_contract(entry, stop, costs) / equity: above the signal's own budget (FULL_RISK's
-        share x its risk_mult: 10%, or 5% for a half-risk setup) and at most FULL_MIN_ONE_MAX_RISK. Above FULL_RISK's
-        share one stop is most of the daily loss limit, or all of it, and the alert says so."""
+        """LEGACY, for a journal from live-v8 (the floor is retired, nothing notes a floor entry any more): a floor entry's
+        record still under its signal is journaled (`ENTRY_FLOOR`) and alerted once, by the first pass that sees its trade.
+        It states the real risk of that contract, risk_per_contract(entry, stop, costs) / equity, from the record."""
         f = self.journal.get(ENTRY_FLOOR_KEY)
         if not f:
             return
@@ -1085,15 +1070,13 @@ class LiveRuntime:
                 self.journal.add_event(now, "SESSION_ERROR", {"error": self.d.redact(str(exc))[:200]})
                 self._read_failed("session", exc)
         ctx = self._ctx(now)
-        reduction, floor = self._entry_reduction, self._entry_floor
+        reduction = self._entry_reduction
         seen = self.executor.reopen_late_entry(seen, pos, now)
         seen = self._test_entry_left(seen, pos, ctx, now)
         planned = plan(self.target, seen, pos, orders, ctx)
         req = self.journal.get(FLATTEN_KEY)
         actions = planned if req is None else self._flatten_actions(req, planned, pos, ctx, now)
         closes = [e["id"] for e in self.journal.events(kind="CLOSED")][-1:] if req is not None else []
-        if floor is not None and any(isinstance(a, Enter) for a in actions):
-            self._note_entry_floor(floor)  # before it is sent: said by whichever pass first sees the trade
         self.executor.execute(actions, ctx)
         if reduction is not None and any(isinstance(a, Enter) for a in actions):
             self._record_entry_reduction(reduction, now)
