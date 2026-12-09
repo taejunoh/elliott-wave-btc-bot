@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "frozen_at": "2026-12-09T22:44:39Z",
+  "t0_utc": "2026-12-13T00:00:00Z",
+  "rule_sha256": "7785d848cd02ec3a78f9b88b3a69e8472e8d775ae28fd095908e608d4769a1b4",
+  "code_sha256": {
+    "src/ewbot/carry/logger.py": "c358e39ab8399462a03e064e94ade79004a6b0f390eee3f0975559735bfb0744",
+    "src/ewbot/carry/proxy.py": "fb73c705aea544ad7780117a4fc8045a247159b47aa5a636017755d22b2fb7f3",
+    "src/ewbot/carry/evaluate.py": "62687c6333cf09391175909ba2441b81dabe3043b067461f6eea13618fdb2a1d"
+  }
+}

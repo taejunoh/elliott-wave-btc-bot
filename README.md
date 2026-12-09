@@ -66,6 +66,7 @@ uv run --group live pytest
   - [`docs/backtest-runtime.md`](docs/backtest-runtime.md): backtest runtime.
   - [`docs/strategy-b.md`](docs/strategy-b.md): strategy B research, holdout and paper trading.
   - [`docs/aeth.md`](docs/aeth.md): A-ETH stage 1, ETH holdout and paper trading.
+  - [`docs/carry.md`](docs/carry.md): funding-carry logger (BIP-20DEC30-CDE hourly funding, 180 days, one frozen rule).
 - Design specs (`docs/superpowers/specs/`):
   - [Plan 1: research](docs/superpowers/specs/2026-10-01-elliott-wave-btc-bot-design.md)
   - [Plan 2: paper trading](docs/superpowers/specs/2026-10-02-ewbot-plan2-paper-trading-design.md)
@@ -88,6 +89,7 @@ src/ewbot/live/       live runtime (Plan 3): exchange adapter, reconcile, execut
 src/ewbot/stratb/     strategy B (Plan 4): BTC and ETH 15m data, rules, portfolio engine, walk-forward, holdout (B fingerprint)
 src/ewbot/paperb/     strategy B paper trading (Plan 4): runner, ledger adapters, paper-b git sync
 src/ewbot/aeth/       A-ETH (Plan 5a): strategy A on ETH - data guard, stage 1, ETH holdout, paper-aeth runtime and sync
+src/ewbot/carry/      funding-carry logger: hourly funding log, proxy, frozen rule, evaluator (stdlib only)
 deploy/live/          Dockerfile, compose service, deploy.sh, backup.sh and its systemd timer
 tests/                research, paper/ and live/ suites
 holdout.lock          the one-shot holdout result and its frozen parameters
