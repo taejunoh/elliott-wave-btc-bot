@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from ewbot.carry import evaluate as ev
@@ -14,8 +15,15 @@ RULE_SHA = "a" * 64
 T0 = parse_ts("2027-01-01T00:00:00Z")
 
 
+def unset_rule_text() -> str:
+    """The shipped rule with its T0 put back to the placeholder: the freeze (run on the branch, as its last commit)
+    turns the shipped file into a frozen one, so tests that need an unfrozen rule build it from this."""
+    text = (ROOT / "config" / "carry-rule.json").read_text(encoding="utf-8")
+    return re.sub(r'"t0_utc": "[^"]*"', '"t0_utc": "UNSET"', text, count=1)
+
+
 def base_rule() -> dict:
-    return json.loads((ROOT / "config" / "carry-rule.json").read_text(encoding="utf-8"))
+    return json.loads(unset_rule_text())
 
 
 def rule_with_t0(t0: int = T0) -> dict:
@@ -87,11 +95,12 @@ class FakeApi:
 
     def __init__(self, *, basis: float = 1.0024, product: dict | None = None, fail: tuple[str, ...] = ()):
         self.product = fixture("product-BIP-20DEC30-CDE.json") if product is None else product
-        self.basis, self.fail, self.calls = basis, fail, []
+        self.basis, self.fail, self.calls, self.kwargs = basis, fail, [], []
         self.fut_candles = fixture("candles-BIP-20DEC30-CDE-1m.json")
 
-    def __call__(self, url: str) -> dict:
+    def __call__(self, url: str, **kw) -> dict:
         self.calls.append(url)
+        self.kwargs.append(kw)
         if any(token in url for token in self.fail):
             raise_fetch()
         if "/candles" in url:

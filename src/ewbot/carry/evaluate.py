@@ -231,8 +231,21 @@ class Result:
     reasons: list[str] = field(default_factory=list)
 
 
-def simulate(rule: dict, rows: list[Row], *, beta: float | None = None, c_spot_fee: float | None = None,
-             cost_scale: float = 1.0) -> Result:
+def _guard(rule: dict, now: int | None, test_only: bool) -> None:
+    """R and pi_j are the verdict's numbers: the public functions that compute them refuse before T_end + 2 h unless
+    a test passes `test_only=True`. (The daily report uses `_simulate` for gross, coverage and mean rate only.)"""
+    if not test_only and (now is None or now < rule_t_end(rule) + rule["verdict_delay_hours"] * HOUR):
+        raise Refused("R and pi_j are not computed before T_end + 2 h")
+
+
+def simulate(rule: dict, rows: list[Row], *, now: int | None = None, test_only: bool = False, **kw) -> Result:
+    """`_simulate`, refused before T_end + 2 h (`now` is the current time)."""
+    _guard(rule, now, test_only)
+    return _simulate(rule, rows, **kw)
+
+
+def _simulate(rule: dict, rows: list[Row], *, beta: float | None = None, c_spot_fee: float | None = None,
+              cost_scale: float = 1.0) -> Result:
     """The position over the window rows (T0, T_end]: gross funding, basis, costs, forced re-margins, C, R, blocks.
     `beta`, `c_spot_fee` and `cost_scale` (RT and event costs) exist for the three final-look sensitivity lines."""
     beta = rule["beta"] if beta is None else beta
@@ -347,11 +360,13 @@ def decide(rule: dict, res: Result, issues: list[str]) -> tuple[str, list[str]]:
     return "INCONCLUSIVE", [f"R {res.r:.2%}, {positive} of {len(res.blocks)} blocks positive: between the thresholds"]
 
 
-def evaluate(rule: dict, rec: Records, *, formula_change: bool = False) -> Result:
-    """The full evaluation over the whole window (the caller guards the time: see write_verdict)."""
+def evaluate(rule: dict, rec: Records, *, now: int | None = None, test_only: bool = False,
+             formula_change: bool = False) -> Result:
+    """The full evaluation over the whole window; refused before T_end + 2 h (see `_guard`)."""
+    _guard(rule, now, test_only)
     t_end = rule_t_end(rule)
     rows, ok, median = build_rows(rule, rec, t_end, t_end)
-    res = simulate(rule, rows)
+    res = _simulate(rule, rows)
     res.proxy_ok, res.proxy_median_error = ok, median
     res.verdict, res.reasons = decide(rule, res, structural_issues(rule, rec, res, formula_change))
     return res
@@ -366,28 +381,41 @@ def gaps(rows: list[Row]) -> list[dict]:
 
 
 def shakedown(rule: dict, rec: Records, rows: list[Row]) -> dict:
-    """The acceptance numbers of the 48 hours before T0 (docs/carry.md)."""
+    """The acceptance numbers of the 48 hours in (T0 - 48 h, T0] (docs/carry.md). All 48 hours count: an hour with no
+    row (logging had not started, or the line was lost) is missing, a closed hour (no BIP candle, no rate) is left
+    out, and the official rate must be present in at least expected - 1 of the rest. Logging that started after
+    T0 - 48 h fails outright."""
     t0 = rule_t0(rule)
     first = t0 - rule["shakedown_hours"] * HOUR
-    sd = [r for r in rows if first < r.end <= t0 and r.open]
-    off = sum(1 for r in sd if r.official is not None)
+    by_end = {r.end: r for r in rows}
+    hours = range(first + HOUR, t0 + 1, HOUR)
+    closed = sum(1 for e in hours if e in by_end and by_end[e].closed)
+    expected = len(hours) - closed
+    official = sum(1 for e in hours if e in by_end and by_end[e].official is not None)
+    stamps = rec.all_ts()
+    first_record = min(stamps) if stamps else None
     per_hour: dict[int, set] = {}
     for s in rec.samples:
         try:
             ft = parse_ts(s["funding_time"])
         except (KeyError, TypeError, ValueError):
             continue
-        if first - HOUR < ft <= t0:
+        if first < ft <= t0:
             per_hour.setdefault(ft, set()).add(s["funding_time"])
-    errs = [abs(r.proxy - r.official) for r in sd if r.official is not None and r.proxy is not None]
+    errs = [abs(by_end[e].proxy - by_end[e].official) for e in hours
+            if e in by_end and by_end[e].official is not None and by_end[e].proxy is not None]
     median = statistics.median(errs) if errs else None
-    return {
-        "open": len(sd), "official": off,
-        "official_ok": len(sd) > 0 and len(sd) - off <= 1,
+    out = {
+        "expected": expected, "closed": closed, "official": official, "missing": expected - official,
+        "official_ok": expected > 0 and official >= expected - 1,
+        "first_record_ts": first_record,
+        "started_in_time": first_record is not None and first_record <= first,
         "one_funding_time_per_hour": bool(per_hour) and all(len(v) == 1 and ft % HOUR == 0 for ft, v in per_hour.items()),
         "proxy_median_error": median,
         "proxy_ok": median is not None and median <= rule["proxy_max_median_abs_error"],
     }
+    out["accepted"] = all(out[k] for k in ("official_ok", "started_in_time", "one_funding_time_per_hour", "proxy_ok"))
+    return out
 
 
 def build_status(rule: dict, rec: Records, now: int) -> dict:
@@ -428,7 +456,7 @@ def render_report(rule: dict, rec: Records, now: int, *, verdict_written: bool =
     settled = settled_end(now)
     last_end = max([settled, *(parse_ts(h["hour_end"]) for h in rec.hours)]) if rec.hours else settled
     rows, ok, median = build_rows(rule, rec, min(last_end, t_end), settled)
-    res = simulate(rule, rows)
+    res = _simulate(rule, rows)
     out = ["# Carry log report", "",
            f"NO CONCLUSION — single look on {iso(t_end)}", "",
            f"Generated {iso(now)}. Window {iso(t0)} to {iso(t_end)} ({rule['window_days']} days, "
@@ -439,17 +467,22 @@ def render_report(rule: dict, rec: Records, now: int, *, verdict_written: bool =
         out += ["The window has ended. The single look is a manual step (docs/carry.md).", ""]
     sd = shakedown(rule, rec, rows)
     out += ["## Shakedown acceptance", ""]
+    first_text = "none yet" if sd["first_record_ts"] is None else iso(sd["first_record_ts"])
+    out += [f"Logging must start before T0 - 48 h: first record {first_text}, T0 - 48 h {iso(t0 - rule['shakedown_hours'] * HOUR)}.", ""]
     if now < t0:
         out += ["Shakedown in progress: judge these lines after T0.", ""]
-    if sd["open"]:
+    if sd["first_record_ts"] is not None:
         out += [
-            f"- official rate in {sd['official']} of {sd['open']} open hours: {'ok' if sd['official_ok'] else 'NOT ok'} "
-            f"(at most 1 missing)",
+            f"- official rate in {sd['official']} of {sd['expected']} expected hours ({sd['closed']} closed hours left out, "
+            f"{sd['missing']} missing): {'ok' if sd['official_ok'] else 'NOT ok'} (at most 1 missing)",
+            f"- logging started before T0 - 48 h: {'ok' if sd['started_in_time'] else 'NOT ok, logging started after T0 - 48 h'}",
             f"- exactly one funding_time per open hour: {'ok' if sd['one_funding_time_per_hour'] else 'NOT ok'}",
             "- proxy median abs error: " + ("n/a" if sd["proxy_median_error"] is None
                                            else f"{sd['proxy_median_error']:.2e} ({'ok' if sd['proxy_ok'] else 'NOT ok'}, limit "
                                                 f"{rule['proxy_max_median_abs_error']:.0e})"),
         ]
+        if now >= t0:
+            out += ["", "Shakedown: " + ("ACCEPTED" if sd["accepted"] else "NOT accepted: report it, move the trigger to the VPS before T0")]
     else:
         out += ["- no shakedown hours logged yet"]
     out += ["", "## Blocks to date", "",
@@ -490,11 +523,19 @@ def write_verdict(data_dir: Path, rule: dict, *, rule_sha256: str, lock_commit_t
         raise Refused(f"the lock commit ({iso(lock_commit_ts)}) is not older than the first record ({iso(min(stamps))})")
     if max(stamps) < t_end + rule["verdict_delay_hours"] * HOUR:
         raise Refused("the newest record is older than T_end + 2 h: the closing hours are not logged yet")
-    foreign = {r.get("rule_sha256") for r in (*rec.samples, *rec.hours)
-               if t0 <= parse_ts(r["ts"]) <= t_end + rule["verdict_delay_hours"] * HOUR} - {rule_sha256}
+    def in_window(r: dict) -> bool:
+        """Written during the window, or about an hour of it (a record written before T0 can still describe it)."""
+        key = "funding_time" if r["kind"] == "sample" else "hour_end"
+        try:
+            described = t0 < parse_ts(r[key]) <= t_end
+        except (KeyError, TypeError, ValueError):
+            described = False
+        return described or t0 <= parse_ts(r["ts"]) <= t_end + rule["verdict_delay_hours"] * HOUR
+
+    foreign = {r.get("rule_sha256") for r in (*rec.samples, *rec.hours) if in_window(r)} - {rule_sha256}
     if foreign:
         raise Refused(f"in-window records carry another rule_sha256: {sorted(map(str, foreign))}")
-    res = evaluate(rule, rec, formula_change=formula_change)
+    res = evaluate(rule, rec, now=now, formula_change=formula_change)
     c_spot_maker = rule["sensitivity"]["spot_maker_fee"]
     rows, _, _ = build_rows(rule, rec, t_end, t_end)
     lines = [
@@ -513,10 +554,10 @@ def write_verdict(data_dir: Path, rule: dict, *, rule_sha256: str, lock_commit_t
         "## Forced re-margin events", "",
         *([f"- {e['hour_end']}: high {e['high']}, cost ${e['cost']:.2f}" for e in res.events] or ["- none"]), "",
         "## Sensitivity (does not change the verdict)", "",
-        "- " + _fmt_result(f"spot maker {c_spot_maker:.2%}", simulate(rule, rows, c_spot_fee=c_spot_maker)),
-        "- " + _fmt_result(f"beta {rule['sensitivity']['beta']}", simulate(rule, rows, beta=rule["sensitivity"]["beta"])),
+        "- " + _fmt_result(f"spot maker {c_spot_maker:.2%}", simulate(rule, rows, now=now, c_spot_fee=c_spot_maker)),
+        "- " + _fmt_result(f"beta {rule['sensitivity']['beta']}", simulate(rule, rows, now=now, beta=rule["sensitivity"]["beta"])),
         "- " + _fmt_result(f"costs amortised over {rule['sensitivity']['amortise_months']} months",
-                           simulate(rule, rows, cost_scale=rule["window_days"] / 365 * 12 / rule["sensitivity"]["amortise_months"])),
+                           simulate(rule, rows, now=now, cost_scale=rule["window_days"] / 365 * 12 / rule["sensitivity"]["amortise_months"])),
         "",
         {"GO": "GO licenses only a separately pre-registered 1-contract pilot.",
          "STOP": "STOP shelves the idea until capital or fees change structurally.",

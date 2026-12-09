@@ -9,7 +9,7 @@ import pytest
 from ewbot.carry import evaluate as ev
 from ewbot.carry.evaluate import Records, iso, parse_ts
 
-from .helpers import RULE_SHA, T0, golden, hour_line, rule_with_t0, sample_line, until, write_records
+from .helpers import RULE_SHA, T0, golden, hour_line, rule_with_t0, sample_line, until, write_records, unset_rule_text
 
 H = 3600
 RULE = rule_with_t0()
@@ -17,7 +17,7 @@ T_END = ev.rule_t_end(RULE)
 
 
 def run(rec, rule=RULE, **kw):
-    return ev.evaluate(rule, rec, **kw)
+    return ev.evaluate(rule, rec, test_only=True, **kw)
 
 
 # ---- 6: the golden evaluator ---------------------------------------------------------------------------------
@@ -227,20 +227,66 @@ def test_the_report_before_any_record_does_not_fail():
     assert "no shakedown hours logged yet" in text
 
 
-def test_the_shakedown_numbers():
+def shake(first=-49, last=0, *, no_rate=(), closed=(), late_by=0):
+    """Hour lines for hour_end T0+first*H .. T0+last*H (a sample for each except `no_rate`; a `closed` hour has no
+    candle and no rate). The first record is written `late_by` seconds later than usual."""
     rec = Records()
-    for k in range(-48, 1):
+    for k in range(first, last + 1):
         end = T0 + k * H
-        rec.hours.append(hour_line(end, premium=0.0001))
-        if k > -48 and k != -20:  # one of the 48 open hours has no rate
+        shift = late_by if k == first else 0
+        if k in closed:
+            rec.hours.append(hour_line(end, n=0, ts=end + 300 + shift))
+            continue
+        rec.hours.append(hour_line(end, premium=0.0001, ts=end + 300 + shift))
+        if k > first and k not in no_rate:
             rec.samples.append(sample_line(end, "0.0001"))
+    return rec
+
+
+def sd_of(rec):
     rows, _, _ = ev.build_rows(RULE, rec, T0, T0)
-    sd = ev.shakedown(RULE, rec, rows)
-    assert sd["open"] == 48 and sd["official"] == 47 and sd["official_ok"] and sd["one_funding_time_per_hour"]
-    assert sd["proxy_ok"] and sd["proxy_median_error"] < 2e-6
-    rec.samples = [s for s in rec.samples if s["funding_time"] != iso(T0 - 21 * H)]
-    rows, _, _ = ev.build_rows(RULE, rec, T0, T0)
-    assert not ev.shakedown(RULE, rec, rows)["official_ok"]  # two missing
+    return ev.shakedown(RULE, rec, rows)
+
+
+def test_shakedown_passes_with_all_48_hours_logged_and_at_most_one_rate_missing():
+    sd = sd_of(shake(no_rate={-20}))
+    assert (sd["expected"], sd["official"], sd["closed"]) == (48, 47, 0)
+    assert sd["official_ok"] and sd["one_funding_time_per_hour"] and sd["started_in_time"] and sd["proxy_ok"]
+    assert sd["accepted"] and sd["proxy_median_error"] < 2e-6
+    assert not sd_of(shake(no_rate={-20, -21}))["official_ok"]  # two missing
+
+
+def test_shakedown_does_not_pass_on_fewer_than_48_logged_hours():
+    for first in (-10, -46, -47):  # logging started at T0-10h, T0-46h, T0-47h: the earlier hours have no row
+        sd = sd_of(shake(first=first))
+        assert sd["expected"] == 48 and not sd["accepted"], first
+        assert not sd["started_in_time"], first
+    for first in (-10, -46):
+        assert not sd_of(shake(first=first))["official_ok"], first
+    assert sd_of(shake(first=-10))["official"] == 10
+
+
+def test_shakedown_fails_when_logging_started_after_t0_minus_48h_even_with_every_hour_present():
+    late = shake(late_by=2 * H)  # all 48 hours present, but the earliest record was written after T0 - 48 h
+    sd = sd_of(late)
+    assert sd["official_ok"] and not sd["started_in_time"] and not sd["accepted"]
+    assert sd["first_record_ts"] == T0 - 48 * H + 300
+
+
+def test_shakedown_closed_hours_are_excluded_but_cannot_hide_missing_rates():
+    sd = sd_of(shake(closed={-30, -29, -28}))
+    assert (sd["expected"], sd["closed"], sd["official"]) == (45, 3, 45) and sd["accepted"]
+    sd = sd_of(shake(closed={-30, -29, -28}, no_rate={-5, -6}))
+    assert sd["expected"] == 45 and sd["official"] == 43 and not sd["official_ok"]
+
+
+def test_the_report_shows_the_first_record_next_to_t0_minus_48h_and_says_when_the_shakedown_fails():
+    rec = shake(first=-10)
+    text = ev.render_report(RULE, rec, T0 + H)
+    assert f"first record {iso(T0 - 10 * H + 300)}" in text and f"T0 - 48 h {iso(T0 - 48 * H)}" in text
+    assert "NOT ok" in text and "logging started after" in text
+    ok = ev.render_report(RULE, shake(), T0 + H)
+    assert f"first record {iso(T0 - 49 * H + 300)}" in ok and "NOT ok" not in ok and "ACCEPTED" in ok
 
 
 def test_status_counts_the_window_to_date_and_lists_gaps():
@@ -313,6 +359,31 @@ def test_a_foreign_hash_before_t0_does_not_count(data):
     look(data, lock_commit_ts=T0 - 200 * H)
 
 
+def test_the_mixed_rule_check_also_selects_by_funding_time_and_hour_end(tmp_path):
+    for kind, key in (("hours", "hour_end"), ("samples", "funding_time")):
+        rec = golden(RULE)
+        victim = getattr(rec, kind)[100]  # an hour of the window, written (say) before T0 under another rule
+        assert T0 < parse_ts(victim[key]) <= T_END
+        victim["rule_sha256"] = "b" * 64
+        victim["ts"] = iso(T0 - 100 * H)
+        target = tmp_path / kind
+        write_records(target, rec)
+        with pytest.raises(ev.Refused, match="another rule_sha256"):
+            look(target)
+
+
+def test_r_and_pi_are_not_computed_before_t_end_plus_two_hours_unless_a_test_flag_says_so():
+    rec = golden(RULE)
+    rows, _, _ = ev.build_rows(RULE, rec, T_END, T_END)
+    for now in (None, T0, T_END, T_END + 2 * H - 1):
+        with pytest.raises(ev.Refused, match="before T_end"):
+            ev.simulate(RULE, rows, now=now)
+        with pytest.raises(ev.Refused, match="before T_end"):
+            ev.evaluate(RULE, rec, now=now)
+    assert ev.simulate(RULE, rows, now=T_END + 2 * H).r == pytest.approx(ev.simulate(RULE, rows, test_only=True).r)
+    assert ev.evaluate(RULE, rec, now=T_END + 2 * H).verdict == "INCONCLUSIVE"
+
+
 @pytest.mark.parametrize("lock_ts", [T0 - 40 * H - 1 + 40 * H, T0 + 5 * H, T0 + 10 ** 6])
 def test_the_verdict_refuses_when_the_lock_is_not_older_than_the_first_record(data, lock_ts):
     first = min(ev.read_records(data).all_ts())
@@ -333,13 +404,15 @@ def test_the_verdict_refuses_an_empty_data_dir(tmp_path):
 
 def test_the_sensitivity_lines_do_not_change_the_verdict(data):
     rec = ev.read_records(data)
-    base = ev.evaluate(RULE, rec)
+    base = ev.evaluate(RULE, rec, test_only=True)
     rows, _, _ = ev.build_rows(RULE, rec, T_END, T_END)
     for kw in ({"c_spot_fee": 0.005}, {"beta": 0.5}, {"cost_scale": 180 / 365}):
-        ev.simulate(RULE, rows, **kw)
-    assert ev.evaluate(RULE, rec).verdict == base.verdict and ev.evaluate(RULE, rec).pi == base.pi
+        ev.simulate(RULE, rows, test_only=True, **kw)
+    again = ev.evaluate(RULE, rec, test_only=True)
+    assert again.verdict == base.verdict and again.pi == base.pi
 
 
 def test_the_cli_refuses_an_unset_rule(tmp_path, capsys):
-    assert ev.main(["report", "--data-dir", str(tmp_path)]) == 1
+    (tmp_path / "rule.json").write_text(unset_rule_text(), encoding="utf-8")
+    assert ev.main(["report", "--data-dir", str(tmp_path), "--rule", str(tmp_path / "rule.json")]) == 1
     assert "t0_utc" in capsys.readouterr().err

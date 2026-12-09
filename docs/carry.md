@@ -36,7 +36,7 @@ back). An hour with no BIP candle is written as closed only 2 h after it ended, 
 logged below. The evaluator refuses a verdict if any in-window record has another `rule_sha256`, or if the lock commit
 is not older than the first record.
 
-- Window: T0 = the first 00:00 UTC at least 48 h after the freeze, as a literal in the rule; six blocks of 720 h;
+- Window: T0 = the first 00:00 UTC at least 54 h after the freeze run (48 h of shakedown plus 6 h to merge), as a literal in the rule; six blocks of 720 h;
   T_end = T0 + 180 days.
 - Costs: futures 0.114% + 0.05% per side, spot 0.90% + 0.05% per side (0.90% taker assumed); buffer beta = 1.0 x notional.
 - g_h = r_h x q x F_h (F_h = close of the BIP 1-minute candle ending at funding_time). C = max over entries of
@@ -57,19 +57,30 @@ is not older than the first record.
 
 ## Freeze and enabling (once, after review)
 
+Before the lock exists the job fails closed: its first step fails and nothing is logged, and a failed run sends a
+failure email. So the freeze is not committed after the merge: it is the last commit of the branch, and the branch is
+merged with the lock already in it.
+
 ```bash
+# on the reviewed branch, clean tree, code final (the lock hashes the three code files)
 PYTHONPATH=src python3 -m ewbot.carry.freeze freeze            # dry run: prints T0
 PYTHONPATH=src python3 -m ewbot.carry.freeze freeze --confirm  # writes T0 into the rule and carry.lock; refuses if carry.lock exists
-git add config/carry-rule.json carry.lock && git commit && git push   # the workflow is dormant until this is on master
+git add config/carry-rule.json carry.lock && git commit -m "freeze the carry rule" && git push
+# then merge the branch (a code change after this commit is a logged bug fix, not a new freeze)
 ```
 
-T0 is the first 00:00 UTC at least 48 h after that moment, so the freeze must be committed well before it.
+T0 is the first 00:00 UTC at least 54 h after the freeze run. The shakedown starts 48 h before T0, so logging has to
+start within 6 h of the freeze run: merge promptly. The first scheduled run after the merge starts logging; if that is
+later than T0 - 48 h the shakedown fails (see below). Re-freezing needs a decision; never delete `carry.lock` by hand.
 
 ## Shakedown (the 48 h before T0, excluded from the result)
 
-Accept if: at least 47 of the 48 hours have an official rate (counting open hours), exactly one funding_time per open
-hour, and the proxy median absolute error is at most 2e-6. `REPORT.md` prints these three lines. If not, report it and
-move the trigger to the VPS before T0 (GitHub drops scheduled runs when Actions is busy).
+Counted over all 48 hours in (T0 - 48 h, T0]. An hour with no row is missing; a closed hour (no BIP candle, no rate) is
+left out. Accept if: official rates are present in at least (hours counted - 1) hours, exactly one funding_time per
+open hour, the proxy median absolute error is at most 2e-6, and the first record was written before T0 - 48 h.
+`REPORT.md` prints the first record time next to T0 - 48 h and each of these lines, and "ACCEPTED" or "NOT accepted"
+once T0 has passed. If not accepted, report it and move the trigger to the VPS before T0 (GitHub drops scheduled runs
+when Actions is busy).
 
 ## Reading REPORT.md
 

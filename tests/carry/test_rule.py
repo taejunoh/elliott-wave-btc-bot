@@ -7,16 +7,17 @@ import pytest
 from ewbot.carry import evaluate as ev
 from ewbot.carry import proxy
 
-from .helpers import base_rule
+from .helpers import base_rule, unset_rule_text
 
 
-def test_t0_ships_unset_and_the_rule_refuses_to_load():
+def test_an_unset_t0_makes_the_rule_refuse_to_load(tmp_path):
     rule = base_rule()
     assert rule["t0_utc"] == "UNSET"
     with pytest.raises(ev.RuleUnset):
         ev.rule_t0(rule)
+    (tmp_path / "rule.json").write_text(unset_rule_text(), encoding="utf-8")
     with pytest.raises(ev.RuleUnset):
-        ev.load_rule(ev.RULE_PATH)
+        ev.load_rule(tmp_path / "rule.json")
 
 
 @pytest.mark.parametrize("t0", ["", "2027-01-01T06:00:00Z", None, "tomorrow"])

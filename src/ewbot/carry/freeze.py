@@ -3,7 +3,7 @@
     python -m ewbot.carry.freeze freeze [--confirm]   set T0, write carry.lock; refuses if carry.lock exists
     python -m ewbot.carry.freeze check                exit 0 only if config/carry-rule.json matches carry.lock
 
-T0 = the first 00:00 UTC at least 48 h after now, written into config/carry-rule.json as a literal. carry.lock holds
+T0 = the first 00:00 UTC at least 54 h after now (48 h of shakedown, 6 h to merge), written into config/carry-rule.json as a literal. carry.lock holds
 the rule's sha256 and the sha256 of the three code files (logger.py, proxy.py, evaluate.py). The workflow checks only
 the rule: code hashes may change for bug fixes (logged in docs/carry.md), the rule hash may not.
 Standard library only."""
@@ -24,7 +24,7 @@ RULE_REL = "config/carry-rule.json"
 LOCK_REL = "carry.lock"
 CODE_FILES = ("src/ewbot/carry/logger.py", "src/ewbot/carry/proxy.py", "src/ewbot/carry/evaluate.py")
 PLACEHOLDER = '"t0_utc": "UNSET"'
-LEAD_SECONDS = 48 * 3600
+LEAD_SECONDS = 54 * 3600  # 48 h of shakedown before T0 + 6 h to merge the freeze commit
 DAY = 86400
 
 
