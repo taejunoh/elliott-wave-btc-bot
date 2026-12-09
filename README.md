@@ -23,7 +23,7 @@ The project was built in three layers. Each layer has to prove itself before the
 |---|---|---|
 | **SHADOW** | None. Decisions are checked against paper trading, and orders are only previewed. | Every gate met (no minimum days and no signal since 2026-11-05: decisions and previews must only not disagree, every hourly cycle on time, a clean restart), a trade key, then your explicit `ewbot live stage canary --confirm` |
 | **CANARY** | 1 contract | One passed `ewbot live test-trade --confirm` (or ≥ 3 strategy trades or 90 days), with no incident |
-| **FULL** | Sized by the strategy: min(10% risk, 5x, 70% overnight margin), no contract cap; at least 1 contract when its risk is at most 20% of the account | CANARY passed and paper criteria 1, 2 and 4 met (no 50-trade requirement since 2026-11-05), plus your explicit approval |
+| **FULL** | Sized by the strategy: min(10% risk, 5x, 70% overnight margin), no contract cap; a signal the 10% risk sizes to 0 contracts is skipped (the one-contract floor of 2026-11-18 was retired on 2026-12-09) | CANARY passed and paper criteria 1, 2 and 4 met (no 50-trade requirement since 2026-11-05), plus your explicit approval |
 
 Any serious incident pauses trading or demotes the bot, and the Telegram commands `/status`, `/pause`, `/resume` and `/flatten` always work.
 
