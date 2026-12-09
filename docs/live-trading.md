@@ -183,7 +183,7 @@ Decided before the first engine trade of the live period closed; the numbers beh
 
 ### The retired one-contract floor
 
-From 2026-11-18 to 2026-12-09 FULL entered one contract when the 10% risk sized none and that contract risked at most 20% of the account (`[최소 1계약 진입]`, `ENTRY_FLOOR`). The user retired it on 2026-12-09 (spec amendment 2026-12-09): the extra trades averaged about 0R in the holdout at 12-20% real risk, a model estimate put the chance of touching the -30% limit within two years at about 75-80% with the floor and about 5% without, and live entries fall from about 13 to about 8 a year. FULL skips such a signal again (`size_contracts returned 0`), and the edge rule is unaffected: it counts every engine trade, entered or not.
+From 2026-11-18 to 2026-12-09 FULL entered one contract when the 10% risk sized none and that contract risked at most 20% of the account (`[최소 1계약 진입]`, `ENTRY_FLOOR`). The user retired it on 2026-12-09 (spec amendment 2026-12-09): the extra trades averaged about 0R in the holdout at about 5-20% real risk (the W3 ones 12-20%), a model estimate put the chance of touching the -30% limit within two years at about 75-80% with the floor and about 5% without, and live entries fall from about 13 to about 8 a year. FULL skips such a signal again (`size_contracts returned 0`), and the edge rule is unaffected: it counts every engine trade, entered or not.
 
 - A journal from live-v8 still loads: its `ENTRY_FLOOR` events are history, and a floor entry's record not said yet (`entry_floor`) is said once when its trade is seen. Nothing writes one any more.
 - The loss limits, the 5x cap and the 70% margin limit are unchanged.

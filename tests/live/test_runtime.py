@@ -16,7 +16,7 @@ import ewbot.live.runtime as runtime_mod
 from ewbot.backtest.holdout import data_fingerprint
 from ewbot.live.audit import AuditError, audit
 from ewbot.live.control import Command
-from ewbot.live.executor import ENTRY_CLAIM_MAX_S, ENTRY_SHOW_MAX_S
+from ewbot.live.executor import ENTRY_CLAIM_MAX_S, ENTRY_SHOW_MAX_S, SKIPS_KEY
 from ewbot.live.exchange import (
     Balance,
     ExchangeError,
@@ -2441,7 +2441,7 @@ def test_full_skips_a_signal_ten_percent_sizes_to_no_contract(tmp_path):
     n, block, hs = sized(tmp_path, "FULL", 150.0, stop_dist=2_000.0)
     assert (n, block) == (0, "size_contracts returned 0") and hs.rt._entry_reduction is None
     assert not hasattr(hs.rt, "_entry_floor") and hs.journal.get(ENTRY_FLOOR_KEY) is None
-    for equity, mult in ((300.0, 0.5), (100.0, 1.0), (70.0, 1.0)):  # a half-risk setup, a 20%+ risk, a margin-bound size
+    for equity, mult in ((300.0, 0.5), (100.0, 1.0), (70.0, 1.0)):  # a half-risk setup, a 20%+ risk, a size under 1 before any margin check
         n, block, h2 = sized(tmp_path / f"e{equity:g}", "FULL", equity, stop_dist=2_000.0, risk_mult=mult)
         assert n == 0 and block == "size_contracts returned 0"
         h2.journal.close()
@@ -2469,6 +2469,53 @@ def test_the_pass_sends_no_entry_where_ten_percent_sizes_none(tmp_path):
     assert hs.ex.position() is None
     assert not hs.journal.events(kind="ENTRY_FLOOR") and "ENTRY_FLOOR" not in hs.alerts.kinds()
     assert hs.journal.get(ENTRY_FLOOR_KEY) is None
+    skips = hs.journal.events(kind="SKIP")
+    assert len(skips) == 1 and skips[0]["data"] == {"signal_ts": early, "reason": "size_contracts returned 0"}
+    assert hs.journal.get(SKIPS_KEY, []) == [early]
+    # a following signal with a near stop (240 away: 2.43 USD per contract) sizes at least one contract and enters normally
+    nxt = early + 3600
+    ent2 = TargetEntry(nxt, "W3", 1, 26_740.0, 26_500.0, 27_500.0, 28_500.0, 1.0, 5, "test signal 2")
+    hs.rt.target = Target(nxt, 26_740.0, None, None, ent2, ())
+    for k in range(1, 4):
+        hs.clock.now = float(nxt + 3600 + 30 + 10 * k)
+        hs.rt.reconcile(hs.clock.now)
+    assert hs.ex.position() is not None and hs.rt.executor.trade().trade_id == nxt
+    assert len(hs.journal.events(kind="SKIP")) == 1
+    hs.journal.close()
+
+
+def test_an_open_one_contract_full_trade_from_the_old_floor_survives_a_restart(tmp_path, monkeypatch):
+    """A floor trade of live-v8 is open at the upgrade: its signal now sizes to 0, but the position is not a new entry.
+    After the restart it stays OPEN with its bracket resting: no SKIP, no CLOSED, and nothing marks the signal skipped."""
+    early = SIGNAL - 7200
+    hs = Harness(tmp_path, early + 3600 + 30, stage="FULL", stage_days=60.0, equity=150.0)
+    hs.price(26_740.0)
+    hs.rt.startup()
+    ent = TargetEntry(early, "W3", 1, 26_740.0, 24_740.0, 27_500.0, 28_500.0, 1.0, 5, "test signal")
+    hs.rt.target = Target(early, 26_740.0, None, None, ent, ())
+    real = runtime_mod.stage_contracts
+
+    def v8_floor(stage, **kw):  # live-v8's sizing: the floor's one contract where the 10% risk sized none
+        n, why = real(stage, **kw)
+        return (1, "full: 1 (floor)") if stage == "FULL" and n == 0 else (n, why)
+
+    monkeypatch.setattr(runtime_mod, "stage_contracts", v8_floor)
+    hs.clock.now = float(early + 3600 + 40)
+    hs.rt.reconcile(hs.clock.now)  # the old code enters its one contract
+    assert hs.ex.position().contracts == 1
+    monkeypatch.setattr(runtime_mod, "stage_contracts", real)  # the upgrade: this signal now sizes to 0
+    again = hs.make_runtime()
+    again.startup()
+    again.target = hs.rt.target
+    for k in range(2, 12):
+        hs.clock.now = float(early + 3600 + 30 + 10 * k)
+        again.reconcile(hs.clock.now)
+    hs.rt = again
+    trade = again.executor.trade()
+    assert hs.ex.position().contracts == 1 and trade.status == "OPEN" and trade.trade_id == early
+    assert not hs.journal.events(kind="SKIP") and not hs.journal.events(kind="CLOSED")
+    assert hs.journal.get(SKIPS_KEY, []) == []
+    assert [o for o in hs.ex.orders.values() if o.status == "OPEN"]  # the bracket still rests
     hs.journal.close()
 
 
