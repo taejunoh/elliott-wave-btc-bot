@@ -13,7 +13,7 @@ from ewbot.carry import evaluate as ev
 from ewbot.carry import logger as lg
 from ewbot.carry.evaluate import iso, parse_ts
 
-from .helpers import FIXTURE_HOUR, FIXTURE_NOW, RULE_SHA, FakeApi, fixture, rule_with_t0
+from .helpers import FIXTURE_HOUR, FIXTURE_NOW, RULE_SHA, FakeApi, fixture, rule_with_t0, unset_rule_text
 
 RULE = rule_with_t0(parse_ts("2026-12-12T00:00:00Z"))
 
@@ -165,10 +165,10 @@ def test_two_500s_then_200_give_one_record(tmp_path):
         return Resp(json.dumps(fixture("product-BIP-20DEC30-CDE.json")).encode())
 
     api = FakeApi()
-    def get(url):
-        if "/products/BIP-20DEC30-CDE?" in url + "?" and "/candles" not in url:
-            return lg.get_json(url, opener=opener, sleep=waits.append)
-        return api(url)
+    def get(url, **kw):
+        if "/products/BIP-20DEC30-CDE?" in url + "?" and "/candles" not in url and "/product_book" not in url:
+            return lg.get_json(url, opener=opener, sleep=waits.append, **kw)
+        return api(url, **kw)
 
     assert lg.run(tmp_path, now=FIXTURE_NOW, get=get, rule=RULE, rule_sha256=RULE_SHA, code_sha="c", run_id="1") == 0
     assert attempts == [15, 15, 15] and waits == [2, 5]  # 15 s timeout, waits 2 then 5
@@ -206,6 +206,35 @@ def test_timeouts_connection_errors_and_bad_json_are_retried_too(failure):
 
 
 # ---- soft failures and backfill ------------------------------------------------------------------------------
+
+def test_book_calls_get_one_attempt_with_a_5_second_timeout(tmp_path):
+    api = FakeApi()
+    assert run(tmp_path, api) == 0
+    books = [kw for url, kw in zip(api.calls, api.kwargs) if "/product_book" in url]
+    assert len(books) == 2 and all(kw == {"timeout": 5, "attempts": 1} for kw in books)
+    others = [kw for url, kw in zip(api.calls, api.kwargs) if "/product_book" not in url]
+    assert all(kw == {} for kw in others)  # the product and the candles keep the 4 attempts
+
+
+def test_a_slow_book_costs_one_5_second_attempt_and_never_the_sample(tmp_path):
+    tries, waits = [], []
+
+    def opener(request, timeout):
+        tries.append(timeout)
+        raise TimeoutError("timed out")
+
+    api = FakeApi()
+
+    def get(url, **kw):
+        if "/product_book" in url:
+            return lg.get_json(url, opener=opener, sleep=waits.append, **kw)
+        return api(url)
+
+    assert lg.run(tmp_path, now=FIXTURE_NOW, get=get, rule=RULE, rule_sha256=RULE_SHA, code_sha="c", run_id="1") == 0
+    assert tries == [5, 5] and waits == []  # one attempt per book, no waits
+    (sample,) = kinds(tmp_path, "sample")
+    assert sample["bip_bid"] is None and sample["funding_rate"] == "0.000011"
+
 
 def test_a_book_failure_is_soft_and_leaves_null_fields(tmp_path):
     assert run(tmp_path, FakeApi(fail=("product_book",))) == 0
@@ -350,6 +379,7 @@ def test_a_failing_telegram_send_does_not_fail_the_run(tmp_path, monkeypatch):
 # ---- fail closed ---------------------------------------------------------------------------------------------
 
 def test_with_the_rule_unset_the_logger_writes_nothing_and_exits_2(tmp_path, capsys):
-    assert lg.main(["--data-dir", str(tmp_path / "data"), "--rule", str(ev.RULE_PATH)]) == 2
+    (tmp_path / "rule.json").write_text(unset_rule_text(), encoding="utf-8")
+    assert lg.main(["--data-dir", str(tmp_path / "data"), "--rule", str(tmp_path / "rule.json")]) == 2
     assert "t0_utc" in capsys.readouterr().err
     assert not (tmp_path / "data").exists()

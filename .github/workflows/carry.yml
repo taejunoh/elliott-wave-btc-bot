@@ -15,6 +15,7 @@ on:
   workflow_run:
     workflows: [paper]
     types: [completed]
+    branches: [master]
   workflow_dispatch:
 
 concurrency:
@@ -27,7 +28,7 @@ permissions:
 jobs:
   carry:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     env:
       PYTHONPATH: src
       CARRY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -54,7 +55,7 @@ jobs:
 
       - name: Log the funding record
         id: log
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           CARRY_CODE_SHA: ${{ github.sha }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

@@ -12,7 +12,7 @@ import yaml
 
 from ewbot.carry import freeze as fz
 
-from .helpers import ROOT
+from .helpers import ROOT, unset_rule_text
 
 WORKFLOW = ROOT / ".github" / "workflows" / "carry.yml"
 SECRETS = {"TELEGRAM_BOT_TOKEN": "${{ secrets.TELEGRAM_BOT_TOKEN }}", "TELEGRAM_CHAT_ID": "${{ secrets.TELEGRAM_CHAT_ID }}"}
@@ -31,12 +31,12 @@ def test_triggers_concurrency_permissions_and_runner():
     definition, _ = wf()
     on = definition[True]  # YAML 1.1 reads the bare key `on` as boolean True
     assert on["schedule"] == [{"cron": "12,42 * * * *"}]
-    assert on["workflow_run"] == {"workflows": ["paper"], "types": ["completed"]}
+    assert on["workflow_run"] == {"workflows": ["paper"], "types": ["completed"], "branches": ["master"]}
     assert "workflow_dispatch" in on and set(on) == {"schedule", "workflow_run", "workflow_dispatch"}
     assert definition["concurrency"] == {"group": "carry", "cancel-in-progress": False}
     assert definition["permissions"] == {"contents": "write"}
     job = definition["jobs"]["carry"]
-    assert job["runs-on"] == "ubuntu-24.04" and job["timeout-minutes"] == 5 and "permissions" not in job
+    assert job["runs-on"] == "ubuntu-24.04" and job["timeout-minutes"] == 8 and "permissions" not in job
     assert "if" not in job  # no repository variable gates it: the lock does
 
 
@@ -80,8 +80,9 @@ def test_the_logger_and_the_push_step():
     assert "set -euo pipefail" in checkout
 
 
-def test_step_timeouts_fit_inside_the_five_minute_job():
+def test_step_timeouts_fit_inside_the_job_and_the_log_step_gets_four_minutes():
     definition, steps = wf()
+    assert step(steps, "log")["timeout-minutes"] == 4  # a product call alone can take 82 s, a backfill more
     assert sum(s.get("timeout-minutes", 0) for s in steps) <= definition["jobs"]["carry"]["timeout-minutes"]
     assert all("timeout-minutes" in s for s in steps if "run" in s)
 
@@ -100,7 +101,7 @@ def checkout(tmp_path):
     (tmp_path / "src" / "ewbot").mkdir(parents=True)  # copied, not linked: the scripts find their root from __file__
     shutil.copy(ROOT / "src" / "ewbot" / "__init__.py", tmp_path / "src" / "ewbot" / "__init__.py")
     shutil.copytree(ROOT / "src" / "ewbot" / "carry", tmp_path / "src" / "ewbot" / "carry", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy(ROOT / fz.RULE_REL, tmp_path / fz.RULE_REL)
+    (tmp_path / fz.RULE_REL).write_text(unset_rule_text(), encoding="utf-8")
     return tmp_path
 
 
@@ -131,8 +132,9 @@ def test_the_lock_step_fails_after_a_one_byte_change_to_the_rule(checkout):
     assert r.returncode == 1 and "does not match" in r.stderr
 
 
-def test_the_shipped_tree_fails_the_lock_step_until_the_freeze_is_committed():
-    """No carry.lock and an unset T0 on master: the first step of a real run fails and no record is written."""
+def test_the_shipped_tree_passes_the_lock_step_only_once_the_freeze_is_committed():
+    """Before the freeze commit (no carry.lock, T0 unset) the first step of a real run fails and no record is written;
+    after it the same step passes."""
     r = subprocess.run([sys.executable, "-m", "ewbot.carry.freeze", "check"], cwd=ROOT, capture_output=True, text=True,
                        env={"PYTHONPATH": "src", "PATH": "/usr/bin:/bin"})
-    assert r.returncode == 1
+    assert r.returncode == (0 if (ROOT / fz.LOCK_REL).exists() else 1), r.stderr

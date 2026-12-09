@@ -28,6 +28,7 @@ from ewbot.carry import proxy
 
 API = "https://api.coinbase.com/api/v3/brokerage/market"
 TIMEOUT = 15
+BOOK_TIMEOUT = 5  # the books get one attempt
 WAITS = (2, 5, 15)  # four attempts, these waits between them
 BACKFILL_DAYS = 14
 CANDLE_CHUNK_SECONDS = 5 * 3600  # at most 300 one-minute candles per request (the API returns up to 350)
@@ -35,7 +36,7 @@ COMPLETE_LAG = 120  # an hour is complete this many seconds after it ends
 MAX_ABS_RATE = 0.01
 VERSION = 1
 
-Get = Callable[[str], dict]
+Get = Callable[..., dict]  # get(url) or get(url, timeout=..., attempts=...)
 
 
 class FetchError(Exception):
@@ -46,19 +47,20 @@ class SchemaError(Exception):
     """The product response is not what the logger can sample (missing or absurd values)."""
 
 
-def get_json(url: str, *, opener=urllib.request.urlopen, sleep=time.sleep) -> dict:
-    """GET with a 15 s timeout, 4 attempts, waits of 2, 5 and 15 s between them."""
+def get_json(url: str, *, opener=urllib.request.urlopen, sleep=time.sleep, timeout: float = TIMEOUT,
+             attempts: int = len(WAITS) + 1) -> dict:
+    """GET with a 15 s timeout, 4 attempts, waits of 2, 5 and 15 s between them (`timeout` and `attempts` override)."""
     last: Exception | None = None
-    for attempt in range(len(WAITS) + 1):
+    for attempt in range(attempts):
         try:
             request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "ewbot-carry"})
-            with opener(request, timeout=TIMEOUT) as resp:
+            with opener(request, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except (OSError, ValueError) as e:  # URLError, HTTPError and timeouts are OSError; bad JSON is ValueError
             last = e
-            if attempt < len(WAITS):
+            if attempt < attempts - 1:
                 sleep(WAITS[attempt])
-    raise FetchError(f"{url}: {len(WAITS) + 1} attempts failed, last: {last!r}")
+    raise FetchError(f"{url}: {attempts} attempts failed, last: {last!r}")
 
 
 # ---------------------------------------------------------------- parsing
@@ -126,9 +128,10 @@ def parse_book(payload: dict) -> tuple[str | None, str | None]:
 
 
 def _book(get: Get, product_id: str) -> tuple[str | None, str | None]:
+    """Best bid and ask: one attempt with a 5 s timeout, so a slow book can never cost the sample (None on failure)."""
     url = f"{API}/product_book?{urllib.parse.urlencode({'product_id': product_id, 'limit': 1})}"
     try:
-        return parse_book(get(url))
+        return parse_book(get(url, timeout=BOOK_TIMEOUT, attempts=1))
     except FetchError:
         return None, None  # soft: null fields
 
