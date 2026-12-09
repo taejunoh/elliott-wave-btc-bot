@@ -1,0 +1,71 @@
+# ewbot funding-carry logger (docs/carry.md): twice an hour, read BIP-20DEC30-CDE's public funding record and append
+# to the orphan `carry` branch, which only this workflow writes (never push to it by hand). Code comes from master.
+# Standard library only: no dependency install. The git side (carry worktree, commit, push and retry) is scripts/carry_sync.sh.
+# Nothing is logged until the rule is frozen: the first step after the checkout fails unless config/carry-rule.json
+# matches carry.lock (written once by `python -m ewbot.carry.freeze freeze --confirm`, committed before enabling).
+# The Telegram secrets reach the logging step only (one daily line when the previous day had a gap).
+name: carry
+
+# `schedule` alone drops runs when Actions is busy, so a finished paper run also triggers one (it adds a sample
+# near :37) and the run can be started by hand. Two runs in one funding hour log one sample: a funding_time is
+# logged once, again only as `revised` when its rate changed.
+on:
+  schedule:
+    - cron: "12,42 * * * *"
+  workflow_run:
+    workflows: [paper]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: carry
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  carry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PYTHONPATH: src
+      CARRY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check out master
+        uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - name: Fail unless the frozen rule matches carry.lock
+        id: lock
+        timeout-minutes: 1
+        run: python3 -m ewbot.carry.freeze check
+
+      - name: Check out the carry branch (orphan on first use)
+        id: checkout-carry
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          echo "CARRY_DIR=$RUNNER_TEMP/carry" >> "$GITHUB_ENV"
+          git config --global user.name "ewbot-carry"
+          git config --global user.email "ewbot-carry@users.noreply.github.com"
+          CARRY_DIR="$RUNNER_TEMP/carry" bash scripts/carry_sync.sh checkout
+
+      - name: Log the funding record
+        id: log
+        timeout-minutes: 2
+        env:
+          CARRY_CODE_SHA: ${{ github.sha }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 -m ewbot.carry.logger --data-dir "$CARRY_DIR"
+
+      # runs after a failed log step too: the error line it wrote is data
+      - name: Commit and push the data
+        id: push
+        if: ${{ !cancelled() && steps.checkout-carry.outcome == 'success' }}
+        timeout-minutes: 1
+        env:
+          CARRY_CODE_SHA: ${{ github.sha }}
+        run: bash scripts/carry_sync.sh push python3 -m ewbot.carry.logger --data-dir "$CARRY_DIR"
