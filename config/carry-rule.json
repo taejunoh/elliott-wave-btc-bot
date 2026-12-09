@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "t0_utc": "UNSET",
+  "t0_utc": "2026-12-13T00:00:00Z",
   "window_days": 180,
   "shakedown_hours": 48,
   "blocks": 6,
