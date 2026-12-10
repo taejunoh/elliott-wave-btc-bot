@@ -2,7 +2,7 @@
 
 NO CONCLUSION — single look on 2027-06-11T00:00:00Z
 
-Generated 2026-12-09T22:46:21Z. Window 2026-12-13T00:00:00Z to 2027-06-11T00:00:00Z (180 days, 6 blocks of 720 h); the 48 h before T0 are a shakedown.
+Generated 2026-12-10T00:38:47Z. Window 2026-12-13T00:00:00Z to 2027-06-11T00:00:00Z (180 days, 6 blocks of 720 h); the 48 h before T0 are a shakedown.
 
 ## Shakedown acceptance
 
