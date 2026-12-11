@@ -1,8 +1,8 @@
 {
   "v": 1,
-  "generated": "2026-12-10T23:20:48Z",
-  "last_sample_ts": "2026-12-10T23:20:48Z",
-  "last_funding_time": "2026-12-10T23:00:00Z",
+  "generated": "2026-12-11T00:38:29Z",
+  "last_sample_ts": "2026-12-11T00:38:29Z",
+  "last_funding_time": "2026-12-11T00:00:00Z",
   "window": {
     "t0": "2026-12-13T00:00:00Z",
     "t_end": "2027-06-11T00:00:00Z",
@@ -14,10 +14,10 @@
     "proxy": 0,
     "unfilled": 0
   },
-  "proxy_median_abs_error": 1.3431426328700955e-06,
+  "proxy_median_abs_error": 1.3865950192059461e-06,
   "proxy_counts": true,
   "gaps": [],
   "errors_logged": 0,
   "bad_lines": 0,
-  "report_date": "2026-12-10"
+  "report_date": "2026-12-11"
 }
