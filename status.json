@@ -1,8 +1,8 @@
 {
   "v": 1,
-  "generated": "2026-12-11T06:32:00Z",
-  "last_sample_ts": "2026-12-11T06:32:00Z",
-  "last_funding_time": "2026-12-11T06:00:00Z",
+  "generated": "2026-12-11T07:01:09Z",
+  "last_sample_ts": "2026-12-11T07:01:09Z",
+  "last_funding_time": "2026-12-11T07:00:00Z",
   "window": {
     "t0": "2026-12-13T00:00:00Z",
     "t_end": "2027-06-11T00:00:00Z",
