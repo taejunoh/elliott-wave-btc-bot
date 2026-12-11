@@ -1970,3 +1970,4 @@
 2026-12-11T18:55:19+00:00	ok	last_bar=2026-12-11T17:00+00:00	data=3de0d6811c22	trades=36/50	epoch=1	new_decisions=0
 2026-12-11T19:38:18+00:00	ok	last_bar=2026-12-11T18:00+00:00	data=dc77930e74a5	trades=36/50	epoch=1	new_decisions=0
 2026-12-11T20:38:05+00:00	ok	last_bar=2026-12-11T19:00+00:00	data=85bd7e561f5d	trades=36/50	epoch=1	new_decisions=0
+2026-12-11T21:38:13+00:00	ok	last_bar=2026-12-11T20:00+00:00	data=8081d4272962	trades=36/50	epoch=1	new_decisions=0
