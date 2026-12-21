@@ -2,7 +2,7 @@
 
 NO CONCLUSION — single look on 2027-06-11T00:00:00Z
 
-Generated 2026-12-20T00:33:26Z. Window 2026-12-13T00:00:00Z to 2027-06-11T00:00:00Z (180 days, 6 blocks of 720 h); the 48 h before T0 are a shakedown.
+Generated 2026-12-21T00:38:28Z. Window 2026-12-13T00:00:00Z to 2027-06-11T00:00:00Z (180 days, 6 blocks of 720 h); the 48 h before T0 are a shakedown.
 
 ## Shakedown acceptance
 
@@ -19,7 +19,7 @@ Shakedown: ACCEPTED
 
 | block | open hours | official | proxy | unfilled | official coverage | mean rate | gross $ per contract |
 |---|---|---|---|---|---|---|---|
-| 1 | 167 | 167 | 0 | 0 | 100.0% | 0.070 bp/h | 0.53 |
+| 1 | 191 | 191 | 0 | 0 | 100.0% | 0.070 bp/h | 0.62 |
 | 2 | 0 | 0 | 0 | 0 | 0.0% | 0.000 bp/h | 0.00 |
 | 3 | 0 | 0 | 0 | 0 | 0.0% | 0.000 bp/h | 0.00 |
 | 4 | 0 | 0 | 0 | 0 | 0.0% | 0.000 bp/h | 0.00 |
