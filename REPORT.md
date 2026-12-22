@@ -2,7 +2,7 @@
 
 NO CONCLUSION — single look on 2027-06-11T00:00:00Z
 
-Generated 2026-12-21T00:38:28Z. Window 2026-12-13T00:00:00Z to 2027-06-11T00:00:00Z (180 days, 6 blocks of 720 h); the 48 h before T0 are a shakedown.
+Generated 2026-12-22T00:33:19Z. Window 2026-12-13T00:00:00Z to 2027-06-11T00:00:00Z (180 days, 6 blocks of 720 h); the 48 h before T0 are a shakedown.
 
 ## Shakedown acceptance
 
@@ -19,12 +19,12 @@ Shakedown: ACCEPTED
 
 | block | open hours | official | proxy | unfilled | official coverage | mean rate | gross $ per contract |
 |---|---|---|---|---|---|---|---|
-| 1 | 191 | 191 | 0 | 0 | 100.0% | 0.070 bp/h | 0.62 |
+| 1 | 215 | 215 | 0 | 0 | 100.0% | 0.076 bp/h | 0.75 |
 | 2 | 0 | 0 | 0 | 0 | 0.0% | 0.000 bp/h | 0.00 |
 | 3 | 0 | 0 | 0 | 0 | 0.0% | 0.000 bp/h | 0.00 |
 | 4 | 0 | 0 | 0 | 0 | 0.0% | 0.000 bp/h | 0.00 |
 | 5 | 0 | 0 | 0 | 0 | 0.0% | 0.000 bp/h | 0.00 |
 | 6 | 0 | 0 | 0 | 0 | 0.0% | 0.000 bp/h | 0.00 |
 
-Proxy: median abs error vs official 1.39e-06 (counts).
+Proxy: median abs error vs official 1.34e-06 (counts).
 Gap hours so far: 0; errors logged: 0.
