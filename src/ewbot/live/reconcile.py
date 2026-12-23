@@ -17,7 +17,9 @@ the engine's target (live/target.py) and the exchange's position and open orders
      rest after it) are otherwise explained only by our resting legs - a reduction is a bracket fill when
      the legs still cover exactly the position: the TP1 leg used up -> TP1_FILLED (break-even), else
      PARTIAL_FILL (the legs keep their remainders); any other reduction is UNEXPLAINED_REDUCTION (the trade
-     shrinks to the position, the stop stays where it is, no break-even). Open legs that do not cover the
+     shrinks to the position, the stop stays where it is, no break-even) - unless the caller holds it
+     (`hold_reduction`: the position may show a bracket fill before the orders do): the trade then stays as it is
+     until a later read decides. Open legs that do not cover the
      position -> unprotected since now (a major incident after 60 s, spec 6.2; PROTECTED ends it, a later
      gap is a new incident).
   2. `plan` returns the actions, in order:
@@ -52,6 +54,8 @@ the engine's target (live/target.py) and the exchange's position and open orders
        - never a second reduce while one is pending: until its outcome is known it is resolved by its
          client order id (executor), and the trade is planned as it was; once the venue reported it
          filled, as it will be (the position may still lag behind it);
+       - a reduction not confirmed yet (`ctx.reduction_unconfirmed`): no leg and no reduce - the legs resting cover what
+         is left and only reduce, and made for a guess they would sell it -; a close still goes out;
        - protection: the brackets must equal the desired legs (spec 4.2): two legs (TP1 size + stop,
          rest + TP2 + stop) before TP1, one leg (rest + TP2 + stop) after it, one leg (TP1 + stop) for
          1 contract; after the live TP1 the stop is at least break-even (the live entry price on the tick:
@@ -217,6 +221,8 @@ class PlanContext:
     # is taken over from it
     own_entry: TargetPosition | None = None
     entry_unseen: bool = False  # the open trade's entry filled and no read has shown its position yet (Executor.entry_unseen)
+    # fewer contracts than the legs explain, not confirmed by a second read yet (Executor.reduction_unconfirmed)
+    reduction_unconfirmed: bool = False
 
     def __post_init__(self) -> None:
         if self.max_contracts is not None and self.max_contracts < 1:
@@ -334,10 +340,10 @@ def _track_cover(t: LiveTrade, held: int, orders: list[Order], now: float, event
 
 
 def observe(trade: LiveTrade | None, position: Position | None, orders: list[Order], now: float,
-            hold_flat: int | None = None) -> tuple[LiveTrade | None, list[tuple[str, dict[str, Any]]]]:
+            hold_flat: int | None = None, hold_reduction: bool = False) -> tuple[LiveTrade | None, list[tuple[str, dict[str, Any]]]]:
     """Fold exchange facts into the trade (a modified copy) and return the events they raise. `hold_flat`: a flat read that
-    must not close the trade, and the contracts its legs already sold (module docstring; decided by the caller: this
-    module does no I/O)."""
+    must not close the trade, and the contracts its legs already sold; `hold_reduction`: a reduction the legs do not
+    explain is not folded into the trade yet (module docstring; both decided by the caller: this module does no I/O)."""
     if trade is None or trade.status != "OPEN":
         return trade, []
     t = LiveTrade.from_json(trade.to_json())
@@ -372,7 +378,11 @@ def observe(trade: LiveTrade | None, position: Position | None, orders: list[Ord
                                            "position": position.contracts}))
     held = _held(t, position.contracts)
     if held < expected_contracts(t):
-        events.append(_fold_reduction(t, held, orders))
+        folded = LiveTrade.from_json(t.to_json())
+        event = _fold_reduction(folded, held, orders)
+        if event[0] != "UNEXPLAINED_REDUCTION" or not hold_reduction:
+            t = folded
+            events.append(event)
     _track_cover(t, held, orders, now, events)
     return t, events
 
@@ -578,12 +588,14 @@ def plan(target: Target | None, trade: LiveTrade | None, position: Position | No
         view = _engine_view(target, open_trade)
         if isinstance(view, str):
             acts.append(Close(view))
-            if not ctx.session_open:  # the close waits for the reopen: keep the position protected meanwhile
+            if not ctx.session_open and not ctx.reduction_unconfirmed:  # the close waits for the reopen: protected meanwhile
                 acts += _protection(open_trade, orders, size, stop_spot, ctx)
             return acts + entry_actions()
         tp = view
         if ctx.ratio is not None:  # without quotes the stop in force stays; the move is planned again later
             stop_spot = tp.stop
+    if ctx.reduction_unconfirmed:  # the resting legs cover what is left: nothing is placed or sold on a guess
+        return acts
 
     if excess > 0:  # spec 4.4: the excess is closed at market (a manual order, an unfilled reduction)
         acts.append(Alert("EXCESS_POSITION", f"trade {open_trade.trade_id}: position {n} > {expected} expected"))

@@ -370,7 +370,9 @@ def test_an_unexplained_reduction_keeps_the_stop_and_protects_the_rest(tmp_path)
     hs.at(ENTRY_BAR + 30)
     assert hs.ex.position().contracts == 3
     hs.ex.close_position("manual-x", 1)  # a manual partial close: the TP1 leg still rests
-    hs.at(ENTRY_BAR + 45)
+    hs.at(ENTRY_BAR + 45)  # one read: the position may show a bracket fill before the orders do
+    assert hs.rt.executor.trade().contracts == 3 and "UNEXPLAINED_REDUCTION" not in hs.alerts.kinds()
+    hs.at(ENTRY_BAR + 55)  # the next poll agrees
     tr = hs.rt.executor.trade()
     assert not tr.tp1_filled and (tr.contracts, tr.stop_price) == (2, 26_585.0)
     assert sorted((o.size, o.limit_price, o.stop_price) for o in hs.ex.open_orders()) == [
