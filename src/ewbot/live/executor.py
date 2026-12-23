@@ -15,12 +15,16 @@ first and the old one cancelled (brackets only reduce, so a short overlap cannot
 the venue refuses the replacement with a known overlap refusal (`OVERLAP_REFUSALS`, reason codes to be
 confirmed in CANARY) and our brackets plus the new leg really exceed the position is the old one
 cancelled first - LEG_GAP, the designed path on such a venue and not an order failure - and when the
-replacement then fails as well, the old terms are placed again at once (LEG_RESTORED). The replacement goes out once
-the cancelled leg left the book (`_await_gone`, up to CLEAR_TIMEOUT_S: a venue that queues cancels refuses it beside the
-old leg, and the restore too), for what that leg has left if it filled meanwhile; still resting then, nothing is sent, no
-other leg is cancelled in that pass and the next pass places it. A leg refused as an overlap because of brackets of ours
-that serve no wanted leg (left by a restart, a failed restore) has those cancelled first in the same way, only when that
-makes the room. Any other refusal
+replacement then fails as well, the old terms are placed again at once (LEG_RESTORED). The replacement goes out right
+after the cancel, whatever the order list shows; refused as an overlap once more, it goes out again when the cancelled leg
+left the book (`_await_gone`, up to CLEAR_TIMEOUT_S: a venue that queues cancels refuses it beside the old leg, and the
+restore too), for what that leg has left if it filled meanwhile; still resting then, nothing more is sent, no
+other leg is cancelled in that pass and the next pass places it. Refused for another reason or unanswered right after the
+cancel, it is not sent again: the old terms go back once the old leg left the book. A leg refused as an overlap because of
+brackets of ours that serve no wanted leg (left by a restart, a failed restore) has those cancelled first in the same way,
+only when that makes the room. When every leg is larger than what is held, so that no single cancel makes the room, the leg
+the others cover is cancelled without a replacement (LEG_TRIMMED); the next pass shrinks the other and places both. Any
+other refusal
 (order entry disabled, a price refused, an unknown reason) or an unknown outcome (PENDING: 429 / 5xx /
 timeout) keeps the old leg; an unconfirmed new leg that rests on the book (its answer lost) is found
 among the open orders at once, so two legs of one name never rest for long. A resting bracket of ours
@@ -57,7 +61,8 @@ state) and never followed by a second one, and a Protect planned with a reduce w
 known to have filled. A reduce the venue refuses while our brackets cover what it would close
 (`CLOSE_CONFLICTS`) first makes room - TP1_SYNC cancels the TP1 leg (the contracts it sells; only when that makes
 the room, judged before the cancel - those contracts have no stop from the cancel until the resent reduce sold them,
-once the cancelled leg left the book; still resting after CLEAR_TIMEOUT_S, no reduce is sent), EXCESS / MARGIN resize the legs to the size after it (placed first) - and goes out again under
+once the cancelled leg left the book; still resting after CLEAR_TIMEOUT_S, no reduce is sent), EXCESS / MARGIN resize the
+legs to the size after it (placed first) and wait in the same way for what that cancelled - and goes out again under
 a new reduce id; when that does not fill, the legs go back for the whole position. Market orders wait for an OPEN
 session; a deferred close is retried on every pass
 (spec 4.5: `휴장 중에 필요해진 청산은 재개장 직후`). An entry skipped once is never sent later (never chase), and
@@ -80,8 +85,8 @@ closes nothing unless a leg reads back with a fill and no leg still rests (`flat
 
 The position can show a bracket fill before the orders do. A reduction the legs do not explain is therefore held
 (`reduction_held`, in the trade's scratch: REDUCTION_UNCONFIRMED) until a second read at least REDUCTION_CONFIRM_S later
-agrees; meanwhile the trade, its legs and its reduces stay as they are - the legs still cover what is left, else nothing
-is held - and only a close goes out.
+agrees; meanwhile the trade, its legs and its reduces stay as they are - the legs still cover what is left and covered the
+whole trade before, else nothing is held - and only a close goes out.
 
 The same code runs every stage: in SHADOW the exchange is a ShadowExchange (virtual fills, real
 previews)."""
@@ -378,7 +383,8 @@ class Executor:
         second read instead of being folded into the trade: the position may show a bracket fill before the orders do.
         Confirmed by the same position REDUCTION_CONFIRM_S after it was first read, and after REDUCE_SETTLE_S whatever
         the reads in between said. Held only while our resting brackets cover what is left: they only reduce, so waiting
-        is safe; otherwise the pass must place legs at once."""
+        is safe; otherwise the pass must place legs at once. The orders may still show a leg that filled, so the trade's
+        legs must also have covered all it held: with one missing, a contract may be bare behind that view."""
         if trade is None or trade.status != "OPEN":
             return False
         if unexplained is None:
@@ -389,7 +395,8 @@ class Executor:
         seen = self._scratch(trade.trade_id).get("reduction")
         if seen is not None and now < float(seen["ts"]):  # the clock went back: the wait starts again
             seen = None
-        if covered < n or (seen is not None and (now - float(seen["since"]) >= REDUCE_SETTLE_S or (
+        whole = sum(leg.size for leg in trade.legs) >= expected_contracts(trade)
+        if covered < n or not whole or (seen is not None and (now - float(seen["since"]) >= REDUCE_SETTLE_S or (
                 seen["position"] == n and now - float(seen["ts"]) >= REDUCTION_CONFIRM_S))):
             self._set_reduction(trade, None)
             return False
@@ -951,7 +958,8 @@ class Executor:
         kept: list[Leg] = []
         exact = 0  # wanted legs resting with exactly the wanted terms
         replaced: set[str] = set()  # cancelled below already: not cancelled again as stale
-        stuck = False  # a leg was cancelled and nothing rests in its place: no other leg is cancelled in this pass
+        stuck = False  # a leg was cancelled (or may be) and nothing rests in its place: no other is cancelled in this pass
+        blocked: list[tuple[Leg, int]] = []  # legs an oversized later one left no room for, and `replaced` then
         for i, want in enumerate(a.legs):
             terms = (want.size, want.limit_price, want.stop_price)
             cur = next((leg for leg in trade.legs if leg.name == want.name and leg.order_id in orders), None)
@@ -996,8 +1004,9 @@ class Executor:
                     o.order_id for o in resting for later in a.legs[i + 1:]
                     if o.client_order_id.startswith(f"{PREFIX}b-{trade.trade_id}-{later.name}-")}
                 before = len(replaced)
-                placed, moved = self._swap(trade, cur, want, sent, held, resting, serving, replaced)
-                stuck = placed is None and len(replaced) > before
+                placed, moved, stuck = self._swap(trade, cur, want, sent, held, resting, serving, replaced)
+                if placed is None and cur is None and len(replaced) == before:
+                    blocked.append((want, before))
             elif placed is None:  # unknown (PENDING), any other refusal or nothing to replace: the old leg stays
                 self._bracket_failed(trade, want, sent)
             if placed is not None:
@@ -1008,6 +1017,14 @@ class Executor:
                 exact += int(moved)
             elif cur is not None and str(cur.order_id) not in replaced:
                 kept.append(cur)  # its replacement is not in place: the old leg keeps protecting
+        for want, before in blocked:
+            if stuck or len(replaced) == before:
+                continue
+            placed, sent = self._place_leg(trade, want)  # a later leg shrank: the room may be there now, nothing cancelled for it
+            if placed is not None:
+                kept.append(placed)
+                exact += 1
+        kept.sort(key=lambda leg: [want.name for want in a.legs].index(leg.name))
         complete = len(kept) == len(a.legs)
         keep = {leg.order_id for leg in kept}
         stale = [oid for oid, o in orders.items()
@@ -1029,15 +1046,22 @@ class Executor:
         self.save(trade)
 
     def _swap(self, trade: LiveTrade, cur: Leg | None, want: Leg, refused: Sent, held: int, book: list[Order],
-              serving: set[str], replaced: set[str]) -> tuple[Leg | None, bool]:
+              serving: set[str], replaced: set[str]) -> tuple[Leg | None, bool, bool]:
         """The venue refused `want` as an overlap (`refused`) with our brackets on the `book` over a position of `held`:
         cancel `cur`, the leg it replaces, first - and, when that alone does not make the room (or there is no `cur`), our
         brackets that serve no wanted leg (not in `serving`): they are otherwise removed only once every wanted leg rests,
-        so they would block it for good. Nothing is cancelled when even that makes no room. Then (LEG_GAP: the designed
-        path on such a venue, not an order failure) wait until they left the book and place `want`; when that fails as
-        well, the cancelled terms are placed again at once (LEG_RESTORED); still on the book at the deadline, nothing is
-        sent. Returns the leg now resting for `want` (None: none; `cur` when it sold everything itself meanwhile: the
-        next observe folds that) and whether it has the wanted terms."""
+        so they would block it for good. When even that makes no room nothing is cancelled, unless the other brackets cover
+        all that is held without `cur`: then it only blocks, and is cancelled with nothing placed (LEG_TRIMMED).
+        After the cancel (LEG_GAP: the designed path on such a venue, not an order failure) `want` is sent once at once: the
+        contract is bare, and the order list may show the cancel late. Refused as an overlap again, it is sent again for
+        what is left once they left the book. Refused otherwise, or unanswered, it is never sent a second time. When it does
+        not rest, the cancelled terms are placed again (LEG_RESTORED), once they left the book as well: an unanswered `want`
+        that did reach the venue is taken over if the book shows it then, and if not the venue refuses the restore beside it
+        (it refused this overlap a moment ago), so the two never sell more than is held. Still on the book at the deadline,
+        nothing more is sent.
+        Returns the leg now resting for `want` (None: none; `cur` when it sold everything itself meanwhile: the
+        next observe folds that), whether it has the wanted terms, and whether no other leg may be cancelled in this pass (a
+        cancelled leg has nothing in its place, or a cancel's outcome is unknown)."""
 
         def left(o: Order) -> int:
             return o.size - o.filled
@@ -1051,9 +1075,15 @@ class Executor:
         if room < 0:
             clear += stale
             room += sum(left(o) for o in stale)
-        if room < 0:  # a cancel would be for nothing: what rests stays
+        trim = (room < 0 and old is not None
+                and sum(left(o) for o in book if o is not old and o.order_id not in gone) >= held)
+        if room < 0 and not trim:  # a cancel would be for nothing: what rests stays
             self._bracket_failed(trade, want, refused)
-            return None, False
+            return None, False, False
+        if trim:
+            clear = [o for o in clear if o is old]
+        first: Sent | None = None  # the answer to `want` sent right after the cancel
+        cid = ""
         if clear:
             ids = [o.order_id for o in clear]
             try:
@@ -1061,24 +1091,39 @@ class Executor:
             except ExchangeError as exc:  # it may still rest: kept, the move is tried again on the next pass
                 self.event("CANCEL_FAILED", {"trade_id": trade.trade_id, "order_ids": ids, "error": str(exc)[:200]})
                 self._bracket_failed(trade, want, Sent("REJECTED", None, "overlap refused, the old leg not cancelled"))
-                return None, False
+                return None, False, True
             replaced.update(ids)
+            if trim:
+                self.event("LEG_TRIMMED", {"trade_id": trade.trade_id, "leg": want.name, "size": left(clear[0]),
+                                           "position": held})
+                return None, False, True
             self.event("LEG_GAP", {"trade_id": trade.trade_id, "leg": want.name})
+            placed, first = self._place_leg(trade, want)
+            if placed is not None:
+                return placed, True, False
+            cid = bracket_cid(trade.trade_id, want.name, trade.gen)
         lingered = self._await_gone(clear + leaving)
+        if first is not None and first.status == "PENDING":
+            found = self._resting(cid)
+            if found is not None:  # it did reach the venue
+                self.journal.update_intent(cid, "ACCEPTED", self.clock(), order_id=found.order_id, note="found resting")
+                return _leg_of(want.name, found), True, False
         if lingered is None:
             self._bracket_failed(trade, want, Sent("WAITING", None, "a cancelled bracket still rests: placed on the next pass"))
-            return None, False
-        sold = self._sold_since(clear + leaving) if lingered else 0
+            return None, False, bool(clear)
+        sold = self._sold_since(clear + leaving)  # also when gone at once: it may have filled right before its cancel
         if sold >= want.size:
-            return cur, False
+            return cur, False, cur is None and bool(clear)
         rest = dataclasses.replace(want, size=want.size - sold)
-        placed, sent = self._place_leg(trade, rest)
-        if placed is not None:
-            return placed, sold == 0
-        if not lingered:  # refused although it was gone at once: it may have left by filling right before its cancel
-            sold = self._sold_since(clear + leaving)
+        if first is None or _code(first) in self.overlap_refusals:
+            placed, sent = self._place_leg(trade, rest)
+            if placed is not None:
+                return placed, sold == 0, False
+            sold = self._sold_since(clear + leaving)  # refused although they are gone: a fill the orders showed late
             if sold >= want.size:
-                return cur, False
+                return cur, False, cur is None and bool(clear)
+        else:
+            sent = first
         self._bracket_failed(trade, rest, sent)
         restored: Leg | None = None
         for o in clear if sold == 0 else ():  # after a fill its take-profit could sell again what it already sold
@@ -1090,7 +1135,7 @@ class Executor:
                 continue
             self.event("LEG_RESTORED", {"trade_id": trade.trade_id, "leg": back.name, "stop": back.stop_price})
             restored = leg if o is old or restored is None else restored
-        return restored, False
+        return restored, False, restored is None and bool(clear)
 
     def _left_with_fills(self, trade: LiveTrade, leg: Leg) -> bool:
         """A leg of ours that left the book: True while it has fills the position read may not show yet - for
@@ -1356,7 +1401,9 @@ class Executor:
         are placed again: `_reduce_with_room`), so the cancel never happens for nothing -, and waits until it left the
         book (`_await_gone`: a reduce sent beside it is refused again): what it sold itself meanwhile is not sold again,
         and still resting at the deadline there is no room -; EXCESS / MARGIN resize
-        the legs to the trade after the reduce (`pending_reduce.after`, the position less `size`), placed first.
+        the legs to the trade after the reduce (`pending_reduce.after`, the position less `size`), placed first, and wait (up
+        to CLEAR_TIMEOUT_S) until what that cancelled left the book: a queued cancel still counts against the reduce. A
+        position that changed during the wait makes no room: the reduce was sized for the one before.
         Returns the position the room was made for and the size left to reduce, None when no room was made or nothing is
         left to reduce."""
         trade = self.trade()
@@ -1394,7 +1441,15 @@ class Executor:
             after = LiveTrade.from_json({**trade.to_json(), **trade.pending_reduce["after"]})
             legs, stop = desired_legs(after, pos.contracts - size, trade.stop_spot, ctx.ratio, ctx.tick, ctx.price)
             self.protect(Protect(tuple(legs), trade.stop_spot, stop), ctx)
-            return (pos.contracts, size) if cover(self.ex.open_orders()) + size <= pos.contracts else None
+            deadline = self.clock() + CLEAR_TIMEOUT_S
+            while cover(self.ex.open_orders()) + size > pos.contracts:
+                if self.clock() >= deadline:
+                    return None
+                self.sleep(self.poll_s)
+            now_held = self.ex.position()
+            if now_held is None or (now_held.side, now_held.contracts) != (pos.side, pos.contracts):
+                return None
+            return pos.contracts, size
         except ExchangeError as exc:
             self.event("ACTION_ERROR", {"action": "Reduce", "error": str(exc)[:200]})
             return None

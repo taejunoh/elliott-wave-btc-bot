@@ -10,10 +10,12 @@ from __future__ import annotations
 import dataclasses
 from collections import Counter
 
+import pandas as pd
 import pytest
 
 from ewbot.live import executor as live_executor
-from ewbot.live.exchange import PlaceResult, Unavailable
+from ewbot.live import runtime as live_runtime
+from ewbot.live.exchange import Order, PlaceResult, Unavailable
 from ewbot.live.executor import CLEAR_TIMEOUT_S, Executor
 from ewbot.live.reconcile import Enter, Leg, Protect, Reduce, desired_legs, observe, plan
 from ewbot.live.stage import paused
@@ -27,6 +29,23 @@ START, END = ts("2024-03-13 20:00"), ts("2024-03-16 21:00")  # test_parity's tp1
 LAG = 1.5  # seconds a cancel stays queued
 WRONG = ("UNEXPLAINED_REDUCTION", "INCIDENT", "BRACKET_FAILED", "CLOSE_FAILED", "REDUCE_FAILED", "ORDER_UNRESOLVED",
          "UNPROTECTED_60S", "EXCESS_POSITION", "ADOPTED", "CANCEL_FAILED", "ACTION_ERROR", "LOOP_ERROR", "POLL_ERROR")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def replays_once():  # type: ignore[no-untyped-def]
+    """The walks decide on the same bars of the same candles: each engine replay (seconds of CPU) runs once per file."""
+    real, seen = live_runtime.compute_target, {}
+
+    def cached(lock, df, bar_ts):  # type: ignore[no-untyped-def]
+        frame = (len(df), int(pd.util.hash_pandas_object(df).sum()))
+        key = (int(bar_ts), frame, repr(sorted(lock.items(), key=str)))
+        if key not in seen:
+            seen[key] = real(lock, df, bar_ts)
+        return seen[key]
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(live_runtime, "compute_target", cached)
+        yield
 
 
 # ---------------------------------------------------------------------------------------------------- the walk
@@ -183,14 +202,15 @@ def test_a_stop_move_waits_for_the_queued_cancel(desk):
 
 
 def test_a_cancel_that_stays_queued_costs_one_leg_not_both(desk):
-    """F2: still queued at the deadline, nothing is sent and the other leg is not cancelled; the next pass, the cancel
+    """F2: still queued at the deadline, nothing more is sent and the other leg is not cancelled; the next pass, the cancel
     done, puts both at the new stop."""
     d = desk(cancel_lag=CLEAR_TIMEOUT_S + 4.0)
     sent, t0 = d.ex.calls.count("place_bracket"), d.clock.now
     d.move(59_500.0)
     assert d.clock.now - t0 <= CLEAR_TIMEOUT_S + 4.0  # the wait and a few requests
     assert d.resting() == [("tp2", 2, 59_000.0)] and d.exe.trade().stop_spot == 59_000.0
-    assert d.ex.calls.count("place_bracket") == sent + 2  # each leg tried once, nothing sent beside the queued cancel
+    # each leg tried once and the first once more right after its cancel; nothing else sent beside the queued cancel
+    assert d.ex.calls.count("place_bracket") == sent + 3 and d.ex.calls.count("cancel") == 1
     d.ex.cancel_lag = 0.0
     d.clock.now += 10
     d.move(59_500.0)
@@ -198,7 +218,9 @@ def test_a_cancel_that_stays_queued_costs_one_leg_not_both(desk):
 
 
 def test_an_unreadable_book_after_the_cancel_does_not_hold_the_new_leg_back(desk):
-    d = desk()
+    """The leg sent right after the cancel is refused (the cancel takes 0.3 s) and the book cannot be read then: the leg is
+    sent again without waiting for a readable one."""
+    d = desk(cancel_lag=0.3)
     real = d.ex.cancel
 
     def cancel(ids):  # type: ignore[no-untyped-def]
@@ -208,6 +230,143 @@ def test_an_unreadable_book_after_the_cancel_does_not_hold_the_new_leg_back(desk
     d.ex.cancel = cancel
     d.move(59_500.0)
     assert d.resting() == [("tp1", 1, 59_500.0), ("tp2", 2, 59_500.0)] and d.gap() <= 2.0
+
+
+def late_book(d: Desk, lag: float) -> None:
+    """List Orders goes on showing a cancelled bracket as open for `lag` seconds; the venue itself is done with it."""
+    shown: dict[str, tuple[float, Order]] = {}
+    real_cancel, real_orders = d.ex.cancel, d.ex.open_orders
+
+    def cancel(ids):  # type: ignore[no-untyped-def]
+        views = {oid: d.ex.orders[oid].view() for oid in ids}
+        real_cancel(ids)
+        shown.update({oid: (d.clock.now + lag, v) for oid, v in views.items()})
+
+    def open_orders():  # type: ignore[no-untyped-def]
+        return real_orders() + [v for until, v in shown.values() if d.clock.now < until]
+
+    d.ex.cancel, d.ex.open_orders = cancel, open_orders
+
+
+@pytest.mark.parametrize("contracts", [2, 3])
+@pytest.mark.parametrize("lag", [0.0, LAG, 4.0, 8.0])
+def test_a_slow_order_list_after_an_immediate_cancel_costs_no_stop(desk, lag, contracts):
+    """The new leg goes out right after the cancel, not once the list agrees: a venue that cancels at once takes it."""
+    d = desk(contracts)
+    late_book(d, lag)
+    d.move(59_500.0)
+    assert d.resting() == [("tp1", 1, 59_500.0), ("tp2", contracts - 1, 59_500.0)]
+    assert d.gap() <= 0.5 and "BRACKET_FAILED" not in d.kinds()
+
+
+def answers(d: Desk, *script) -> list[tuple[str, int, float]]:  # type: ignore[no-untyped-def]
+    """The next place_bracket calls answer as in `script` (None: the venue's own answer); every call is listed."""
+    real, sent, left = d.ex.place_bracket, [], list(script)
+
+    def place(cid, side, size, limit, stop):  # type: ignore[no-untyped-def]
+        sent.append((cid.split("-")[3], size, stop))
+        answer = left.pop(0) if left else None
+        return real(cid, side, size, limit, stop) if answer is None else answer(real, cid, side, size, limit, stop)
+
+    d.ex.place_bracket = place
+    return sent
+
+
+def refuses(real, cid, side, size, limit, stop):  # type: ignore[no-untyped-def]
+    return PlaceResult(cid, None, False, "INVALID_LIMIT_PRICE")
+
+
+def loses(real, *order):  # type: ignore[no-untyped-def]
+    raise Unavailable("503")  # never reached the venue
+
+
+def takes_and_loses(real, *order):  # type: ignore[no-untyped-def]
+    assert real(*order).ok
+    raise Unavailable("503")
+
+
+@pytest.mark.parametrize("answer", [refuses, loses])
+@pytest.mark.parametrize("lag", [0.0, LAG])
+def test_the_old_leg_goes_back_when_the_new_one_fails_right_after_the_cancel(desk, lag, answer):
+    """Another refusal or no answer: the new leg is not sent again; the old terms go back once the old leg left the book."""
+    d = desk(cancel_lag=lag)
+    sent = answers(d, None, answer)
+    d.move(59_500.0)
+    assert sent[:3] == [("tp1", 1, 59_500.0), ("tp1", 1, 59_500.0), ("tp1", 1, 59_000.0)]
+    assert sum(leg == "tp1" for leg, _, _ in sent) == 3
+    assert ("tp1", 1, 59_000.0) in d.resting() and sum(n for _, n, _ in d.resting()) == 3 and d.ex.uncovered() == 0
+    assert "LEG_RESTORED" in d.kinds() and d.kinds().count("BRACKET_FAILED") == 1 and d.gap() <= lag + 1.5
+    d.clock.now += 10
+    d.move(59_500.0)
+    assert d.resting() == [("tp1", 1, 59_500.0), ("tp2", 2, 59_500.0)]
+
+
+@pytest.mark.parametrize("blind", [1, 99], ids=["seen-after-the-wait", "never-seen"])
+def test_an_unknown_answer_right_after_the_cancel_never_leaves_two_legs(desk, blind):
+    """The new leg reached the venue, its answer and the lookups lost: found on the book it is the leg; not found, the old
+    terms are refused beside it. Never more resting than held, and the next pass has it either way."""
+    d = desk()
+    sent = answers(d, None, takes_and_loses)
+    real, reads = d.ex.open_orders, []
+
+    def open_orders():  # type: ignore[no-untyped-def]
+        if len(sent) == 2:
+            reads.append(1)
+            if len(reads) <= blind:
+                raise Unavailable("503")
+        return real()
+
+    d.ex.open_orders = open_orders
+    d.ex.fail_next("find_order", Unavailable("503"), times=1)
+    d.move(59_500.0)
+    assert sum(n for _, n, _ in d.resting()) == 3 and d.ex.uncovered() == 0 and d.gap() <= 0.5
+    assert [r for r in d.resting() if r[0] == "tp1"] == [("tp1", 1, 59_500.0)]
+    assert sum(leg == "tp1" for leg, _, _ in sent) == (2 if blind == 1 else 3)
+    if blind == 1:
+        assert d.resting() == [("tp1", 1, 59_500.0), ("tp2", 2, 59_500.0)] and "BRACKET_FAILED" not in d.kinds()
+    d.ex.open_orders = real
+    d.clock.now += 10
+    d.move(59_500.0)
+    assert d.resting() == [("tp1", 1, 59_500.0), ("tp2", 2, 59_500.0)]
+    assert sorted(str(leg.order_id) for leg in d.exe.trade().legs) == sorted(o.order_id for o in d.ex.open_orders())
+
+
+def test_no_other_leg_is_cancelled_after_a_cancel_that_failed(desk):
+    """The cancel's answer is lost after it took effect: that leg may be gone, so the other one stays."""
+    d = desk()
+    real = d.ex.cancel
+
+    def cancel(ids):  # type: ignore[no-untyped-def]
+        real(ids)
+        d.ex.cancel = real
+        raise Unavailable("503")
+
+    d.ex.cancel = cancel
+    d.move(59_500.0)
+    assert d.resting() == [("tp2", 2, 59_000.0)] and d.ex.calls.count("cancel") == 1
+    d.clock.now += 10
+    d.move(59_500.0)
+    assert d.resting() == [("tp1", 1, 59_500.0), ("tp2", 2, 59_500.0)]
+
+
+@pytest.mark.parametrize("lag", [0.0, LAG])
+@pytest.mark.parametrize("stop", [59_000.0, 59_500.0])
+def test_both_legs_larger_than_what_is_held_still_move(desk, stop, lag):
+    """4 contracts in legs of 2 + 2, 2 sold by hand: no single cancel makes room for a smaller leg. The TP1 leg goes first
+    (the other covers everything), then the TP2 leg shrinks and the TP1 leg is placed beside it, in one pass."""
+    d = desk(4, cancel_lag=lag)
+    d.ex.conflict = False
+    d.ex.close_position("manual-x", 2)
+    seen, events = observe(d.exe.trade(), d.ex.pos, d.ex.open_orders(), d.clock())
+    d.exe.save(seen)
+    assert [k for k, _ in events] == ["UNEXPLAINED_REDUCTION"] and d.resting() == [("tp1", 2, 59_000.0), ("tp2", 2, 59_000.0)]
+    d.clock.now += 10
+    d.move(stop)
+    assert d.resting() == [("tp2", 2, 59_000.0)] and d.ex.uncovered() == 0  # nothing placed, nothing bare
+    d.clock.now += 10
+    d.move(stop)
+    assert d.resting() == [("tp1", 1, stop), ("tp2", 1, stop)] and d.gap() <= lag + 1.5
+    assert d.exe.trade().stop_spot == stop and [leg.name for leg in d.exe.trade().legs] == ["tp1", "tp2"]
 
 
 @pytest.mark.parametrize("filled", [1, 2])
@@ -266,22 +425,23 @@ def test_a_stale_bracket_never_blocks_a_wanted_leg(desk, lag, tp2_size):
     assert [leg.name for leg in tr.legs] == ["tp2"] and "BRACKET_FAILED" not in d.kinds() and d.gap() <= lag + 1.0
 
 
-def test_a_stale_bracket_is_put_back_when_the_wanted_leg_still_fails(desk):
+@pytest.mark.parametrize("lag,failing", [(0.0, 2), (LAG, 3)], ids=["right-after-the-cancel", "after-the-wait"])
+def test_a_stale_bracket_is_put_back_when_the_wanted_leg_still_fails(desk, lag, failing):
     """F3 never trades a working stop for none: the wanted leg refused for another reason after the cancel, the stale
-    bracket's terms are placed again."""
-    d = desk()
+    bracket's terms are placed again - whether that is the answer right after the cancel or the one after the wait."""
+    d = desk(cancel_lag=lag)
     stale_tp1(d, None)
     real, tries = d.ex.place_bracket, []
 
     def place(cid, side, size, limit, stop):  # type: ignore[no-untyped-def]
         tries.append(size)
-        if len(tries) == 2:
+        if len(tries) == failing:
             return PlaceResult(cid, None, False, "INVALID_LIMIT_PRICE")
         return real(cid, side, size, limit, stop)
 
     d.ex.place_bracket = place
     d.move(59_500.0)
-    assert d.resting() == [("tp2", 2, 59_000.0)] and len(tries) == 3  # its terms, listed as the wanted leg
+    assert d.resting() == [("tp2", 2, 59_000.0)] and len(tries) == failing + 1  # its terms, listed as the wanted leg
     assert "BRACKET_FAILED" in d.kinds() and "LEG_RESTORED" in d.kinds()
 
 
@@ -348,6 +508,44 @@ def test_a_tp1_leg_that_fills_while_its_cancel_is_queued_is_not_sold_twice(desk,
     assert d.ex.pos.contracts == 3 and d.resting() == [("tp2", 3, 59_000.0)] and d.ex.uncovered() == 0
     seen, _ = observe(d.exe.trade(), d.ex.position(), d.ex.open_orders(), d.clock())
     assert seen.tp1_filled and seen.pending_reduce is None and "REDUCE_FAILED" not in d.kinds()
+
+
+@pytest.mark.parametrize("overlap", [EXCEEDS_POSITION, None], ids=["refused", "allowed"])
+@pytest.mark.parametrize("contracts", [2, 3])
+def test_a_margin_reduce_goes_out_once_the_cancelled_leg_left(desk, contracts, overlap):
+    """The legs are made smaller for the reduce, and the bracket cancelled for it still counts while it is queued."""
+    d = desk(contracts, overlap=overlap, cancel_lag=LAG)
+    assert d.exe.reduce(1, "MARGIN", ctx(d.clock)) is True
+    assert d.ex.pos.contracts == contracts - 1 and d.ex.uncovered() == 0
+    assert sum(n for _, n, _ in d.resting()) == contracts - 1 and d.exe.trade().contracts == contracts - 1
+    # the contract to sell has no stop from the cancel until it is sold: the wait, the smaller leg, the reads, the reduce
+    assert "REDUCE_FAILED" not in d.kinds() and d.gap() <= LAG + 1.5
+
+
+def test_a_margin_reduce_is_not_sent_beside_a_cancel_that_stays_queued(desk):
+    d = desk(2, overlap=None, cancel_lag=60.0)
+    t0 = d.clock.now
+    assert d.exe.reduce(1, "MARGIN", ctx(d.clock)) is False
+    assert d.ex.pos.contracts == 2 and d.ex.calls.count("close_position") == 1 and d.ex.uncovered() == 0
+    assert d.clock.now - t0 <= 2 * CLEAR_TIMEOUT_S + 5.0
+
+
+def test_a_margin_reduce_is_not_sent_when_the_position_changed_during_the_wait(desk):
+    """The leg whose cancel is queued sells meanwhile: the reduce would sell one more than the margin asked for."""
+    d = desk(2, overlap=None, cancel_lag=LAG)
+    real = d.ex.cancel
+
+    def cancel(ids):  # type: ignore[no-untyped-def]
+        real(ids)
+        d.ex.cancel = real
+        d.ex.fut_price = 62_005.0
+        d.ex.orders[next(o for o in d.ex.orders if "-tp1-" in d.ex.orders[o].client_order_id)].limit_price = 63_000.0
+        d.ex.set_prices(62_005.0, 62_005.0)  # only the TP2 leg, the one being cancelled
+        d.ex.set_prices(60_000.0, 60_000.0)
+
+    d.ex.cancel = cancel
+    d.exe.reduce(1, "MARGIN", ctx(d.clock))
+    assert d.ex.pos.contracts == 1 and d.ex.calls.count("close_position") == 1
 
 
 # ---------------------------------------------------------------------------------------------------- F4, poll by poll
@@ -421,6 +619,21 @@ def test_a_reduction_the_legs_no_longer_cover_is_never_waited_for(held):
     ex.cancel([leg.order_id for leg in tr.legs])
     ex.close_position("manual-x", 1)
     held.rt.poll(held.clock.now)
+    assert not held.journal.events(kind="REDUCTION_UNCONFIRMED") and ex.uncovered() == 0
+
+
+def test_a_reduction_is_not_held_when_the_trade_already_lacks_a_leg(held):
+    """The orders still show the TP2 leg that just filled, so what rests seems to cover the last contract; but the trade had
+    no TP1 leg, and that contract is bare. It is protected in this pass, not after a second read."""
+    ex, tr = held.ex, held.rt.executor.trade()
+    ex.cancel([leg.order_id for leg in tr.legs if leg.name == "tp1"])
+    tr.legs = [leg for leg in tr.legs if leg.name == "tp2"]
+    held.rt.executor.save(tr)
+    fut = tr.tp2_price
+    ex.set_prices(fut, fut)
+    ex.set_prices(tr.entry_price, tr.entry_price)
+    assert ex.pos.contracts == 1 and ex.uncovered() == 1
+    held.rt.poll(held.clock())
     assert not held.journal.events(kind="REDUCTION_UNCONFIRMED") and ex.uncovered() == 0
 
 
