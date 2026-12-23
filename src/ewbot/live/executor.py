@@ -23,8 +23,8 @@ other leg is cancelled in that pass and the next pass places it. Refused for ano
 cancel, it is not sent again: the old terms go back once the old leg left the book. A leg refused as an overlap because of
 brackets of ours that serve no wanted leg (left by a restart, a failed restore) has those cancelled first in the same way,
 only when that makes the room. When every leg is larger than what is held, so that no single cancel makes the room, the leg
-the others cover is cancelled without a replacement (LEG_TRIMMED); the next pass shrinks the other and places both. Any
-other refusal
+the others cover is cancelled without a replacement (LEG_TRIMMED; not when the position shrank since the plan); the next
+pass shrinks the other and places both. Any other refusal
 (order entry disabled, a price refused, an unknown reason) or an unknown outcome (PENDING: 429 / 5xx /
 timeout) keeps the old leg; an unconfirmed new leg that rests on the book (its answer lost) is found
 among the open orders at once, so two legs of one name never rest for long. A resting bracket of ours
@@ -1004,7 +1004,8 @@ class Executor:
                     o.order_id for o in resting for later in a.legs[i + 1:]
                     if o.client_order_id.startswith(f"{PREFIX}b-{trade.trade_id}-{later.name}-")}
                 before = len(replaced)
-                placed, moved, stuck = self._swap(trade, cur, want, sent, held, resting, serving, replaced)
+                placed, moved, stuck = self._swap(trade, cur, want, sent, held, resting, serving, replaced,
+                                                  planned=sum(leg.size for leg in a.legs))
                 if placed is None and cur is None and len(replaced) == before:
                     blocked.append((want, before))
             elif placed is None:  # unknown (PENDING), any other refusal or nothing to replace: the old leg stays
@@ -1046,12 +1047,13 @@ class Executor:
         self.save(trade)
 
     def _swap(self, trade: LiveTrade, cur: Leg | None, want: Leg, refused: Sent, held: int, book: list[Order],
-              serving: set[str], replaced: set[str]) -> tuple[Leg | None, bool, bool]:
+              serving: set[str], replaced: set[str], planned: int) -> tuple[Leg | None, bool, bool]:
         """The venue refused `want` as an overlap (`refused`) with our brackets on the `book` over a position of `held`:
         cancel `cur`, the leg it replaces, first - and, when that alone does not make the room (or there is no `cur`), our
         brackets that serve no wanted leg (not in `serving`): they are otherwise removed only once every wanted leg rests,
         so they would block it for good. When even that makes no room nothing is cancelled, unless the other brackets cover
-        all that is held without `cur`: then it only blocks, and is cancelled with nothing placed (LEG_TRIMMED).
+        all that is held without `cur`: then it only blocks, and is cancelled with nothing placed (LEG_TRIMMED) - never when
+        less is held than the legs were `planned` for: a leg just filled, and the orders may still show it as cover.
         After the cancel (LEG_GAP: the designed path on such a venue, not an order failure) `want` is sent once at once: the
         contract is bare, and the order list may show the cancel late. Refused as an overlap again, it is sent again for
         what is left once they left the book. Refused otherwise, or unanswered, it is never sent a second time. When it does
@@ -1075,7 +1077,7 @@ class Executor:
         if room < 0:
             clear += stale
             room += sum(left(o) for o in stale)
-        trim = (room < 0 and old is not None
+        trim = (room < 0 and old is not None and held >= planned
                 and sum(left(o) for o in book if o is not old and o.order_id not in gone) >= held)
         if room < 0 and not trim:  # a cancel would be for nothing: what rests stays
             self._bracket_failed(trade, want, refused)

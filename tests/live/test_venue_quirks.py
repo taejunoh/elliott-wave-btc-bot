@@ -218,18 +218,32 @@ def test_a_cancel_that_stays_queued_costs_one_leg_not_both(desk):
 
 
 def test_an_unreadable_book_after_the_cancel_does_not_hold_the_new_leg_back(desk):
-    """The leg sent right after the cancel is refused (the cancel takes 0.3 s) and the book cannot be read then: the leg is
-    sent again without waiting for a readable one."""
+    """The leg sent right after the cancel is refused (the cancel takes 0.3 s) and the book cannot be read from then on: the
+    leg is sent again at once, not when a read works again."""
     d = desk(cancel_lag=0.3)
-    real = d.ex.cancel
+    real_cancel, real_orders, real_place = d.ex.cancel, d.ex.open_orders, d.ex.place_bracket
+    blind = {"now": False, "failed": 0}
 
     def cancel(ids):  # type: ignore[no-untyped-def]
-        real(ids)
-        d.ex.fail_next("open_orders", Unavailable("503"))
+        real_cancel(ids)
+        blind["now"] = True
 
-    d.ex.cancel = cancel
+    def open_orders():  # type: ignore[no-untyped-def]
+        orders = real_orders()
+        if blind["now"]:
+            blind["failed"] += 1
+            raise Unavailable("503")
+        return orders
+
+    def place(*order):  # type: ignore[no-untyped-def]
+        res = real_place(*order)
+        blind["now"] = blind["now"] and not res.ok  # readable again once the new leg rests
+        return res
+
+    d.ex.cancel, d.ex.open_orders, d.ex.place_bracket = cancel, open_orders, place
     d.move(59_500.0)
-    assert d.resting() == [("tp1", 1, 59_500.0), ("tp2", 2, 59_500.0)] and d.gap() <= 2.0
+    assert d.resting() == [("tp1", 1, 59_500.0), ("tp2", 2, 59_500.0)]
+    assert blind["failed"] == 2 and d.gap() <= 1.0  # one failed read per leg
 
 
 def late_book(d: Desk, lag: float) -> None:
@@ -367,6 +381,33 @@ def test_both_legs_larger_than_what_is_held_still_move(desk, stop, lag):
     d.move(stop)
     assert d.resting() == [("tp1", 1, stop), ("tp2", 1, stop)] and d.gap() <= lag + 1.5
     assert d.exe.trade().stop_spot == stop and [leg.name for leg in d.exe.trade().legs] == ["tp1", "tp2"]
+
+
+@pytest.mark.parametrize("lag", [0.0, LAG])
+def test_a_tp1_fill_during_the_stop_move_never_costs_the_last_leg(desk, lag):
+    """The new TP1 leg fills right after it was accepted, and the orders show it open for 2 s more: it covers nothing, so the
+    TP2 leg, the only working stop, is not cancelled as one leg too many."""
+    d = desk(2, order_lag=2.0, cancel_lag=lag)
+    real = d.ex.place_bracket
+
+    def place(*order):  # type: ignore[no-untyped-def]
+        res = real(*order)
+        if res.ok:
+            d.ex.place_bracket = real
+            d.ex.set_prices(61_000.0, 61_000.0)  # the TP1 limit
+            d.ex.set_prices(60_300.0, 60_300.0)
+        return res
+
+    d.ex.place_bracket = place
+    d.move(59_500.0)
+    assert d.ex.pos.contracts == 1 and [r[:2] for r in d.resting()] == [("tp2", 1)] and d.ex.uncovered() == 0
+    assert "LEG_TRIMMED" not in d.kinds()
+    d.clock.now += 10
+    seen, events = observe(d.exe.trade(), d.ex.position(), d.ex.open_orders(), d.clock())
+    assert [k for k, _ in events] == ["TP1_FILLED"]
+    d.exe.save(seen)
+    d.move(59_500.0)
+    assert d.resting() == [("tp2", 1, 60_005.0)] and d.gap() <= lag + 1.0  # break-even
 
 
 @pytest.mark.parametrize("filled", [1, 2])
