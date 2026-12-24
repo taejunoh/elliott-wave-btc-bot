@@ -571,7 +571,8 @@ class LiveRuntime:
         return PlanContext(now=now, ratio=ratio, tick=tick, session_open=session_open, entry_contracts=n,
                            entry_block=block, max_contracts=most, price=price,
                            own_entry=None if own is None else entry_position(own["payload"]),
-                           entry_unseen=self.executor.entry_unseen(self.executor.trade()))
+                           entry_unseen=self.executor.entry_unseen(self.executor.trade()),
+                           reduction_unconfirmed=self.executor.reduction_unconfirmed(self.executor.trade()))
 
     def _entry_size(self, now: float, ratio: float | None, session_open: bool) -> tuple[int, str | None]:
         self._entry_reduction = None  # set below only when this call reduces a FULL entry to the margin maximum
@@ -1017,8 +1018,14 @@ class LiveRuntime:
 
     def _observe(self, trade: LiveTrade | None, pos: Position | None, orders: list[Order], now: float
                  ) -> tuple[LiveTrade | None, list[tuple[str, dict[str, Any]]]]:
-        """`observe`, told what it cannot read itself: whether this flat read closes nothing (`Executor.flat_held`)."""
-        return observe(trade, pos, orders, now, hold_flat=self.executor.flat_held(trade, pos, orders, now))
+        """`observe`, told what it cannot read itself: whether this flat read closes nothing (`Executor.flat_held`) and
+        whether a reduction the legs do not explain waits for a second read (`Executor.reduction_held`)."""
+        hold = self.executor.flat_held(trade, pos, orders, now)
+        seen, events = observe(trade, pos, orders, now, hold_flat=hold)
+        unexplained = next((data for kind, data in events if kind == "UNEXPLAINED_REDUCTION"), None)
+        if self.executor.reduction_held(trade, unexplained, orders, now):
+            return observe(trade, pos, orders, now, hold_flat=hold, hold_reduction=True)
+        return seen, events
 
     def reconcile(self, now: float) -> None:
         self.active = self._fast()  # before the reads: a pass that fails still keeps the fast polls and the watchdog
@@ -1107,8 +1114,9 @@ class LiveRuntime:
                 and self._once(f"slow:{t.trade_id}")):
             self._incident("PROTECT_SLOW", now)
         protecting = {tid} if tid and any(isinstance(a, Protect) for a in actions) else set()
-        # a pass that put a standing flatten before the planner's legs cannot judge them: it shows only the protection
-        self._order_failures(now, ctx, guarded, protecting, judged=actions is planned)
+        # a pass that put a standing flatten before the planner's legs, or held them back for an unconfirmed reduction,
+        # cannot judge them: it shows only the protection
+        self._order_failures(now, ctx, guarded, protecting, judged=actions is planned and not ctx.reduction_unconfirmed)
 
     # ------------------------------------------------------------------ flatten (breakers, /flatten_confirm)
     def _request_flatten(self, reason: str, origin: str, now: float, restored: bool = False) -> None:
