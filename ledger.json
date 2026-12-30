@@ -24,7 +24,7 @@
    "fingerprint": "e0435223a3f9f1ef69c79b54541958f9634989b86728da02332f21d298bac5f1",
    "started_ts": 1790938800,
    "reason": "baseline: holdout commit 64e628a",
-   "through_ts": 1798632000
+   "through_ts": 1798635600
   }
  ],
  "trades": [],
@@ -82571,6 +82571,42 @@
     "pending": 0,
     "errors": []
    }
+  },
+  {
+   "id": "20261230T143808Z",
+   "ts": 1798641488,
+   "status": "ok",
+   "last_bar_ts": 1798635600,
+   "data_sha256": "cb387ac61267fdc743ac8a0779f9c70480104eaf774d9b964f70873400edae36",
+   "holdout_data_ok": true,
+   "holdout_trades_recomputed": 36,
+   "epoch_id": 1,
+   "paper_trades": 0,
+   "count_total": 36,
+   "new_decisions": 0,
+   "new_discrepancies": 0,
+   "env": {
+    "python": "3.12.13",
+    "system": "Linux",
+    "machine": "x86_64",
+    "numpy": "2.5.3",
+    "pandas": "3.0.6",
+    "pyarrow": "25.0.1",
+    "uv_lock_sha256": "47a0a99def92af3825ff16a625de457da5a4313e366dfc5db029c45bfbd0a5ab",
+    "image_os": "ubuntu24",
+    "image_version": "20261129.29.1"
+   },
+   "env_sha256": "849298152f9f8e77cf650c798564ca5d125d7c2272e86b615a0d88a07dd73f18",
+   "warnings": [],
+   "criteria_recompute": {
+    "ny_date": "2026-12-30",
+    "ok": true
+   },
+   "notify": {
+    "sent": 1,
+    "pending": 0,
+    "errors": []
+   }
   }
  ],
  "sent_event_ids": [
@@ -82666,16 +82702,17 @@
   "DAILY:1798293600:0",
   "DAILY:1798380000:0",
   "DAILY:1798466400:0",
-  "DAILY:1798552800:0"
+  "DAILY:1798552800:0",
+  "DAILY:1798639200:0"
  ],
  "pending_events": [],
- "daily_summary_date": "2026-12-29",
+ "daily_summary_date": "2026-12-30",
  "criteria": {
-  "computed_ts": 1798555085,
+  "computed_ts": 1798641488,
   "epoch_id": 1,
   "window": [
    1704067200,
-   1798552800
+   1798639200
   ],
   "winners": [
    "A",
@@ -82687,43 +82724,43 @@
    "A": {
     "total_return": 0.07347576714970105,
     "max_dd": 0.02901823651410427,
-    "sharpe": 0.9273520310528499,
-    "calmar": 0.8252633814508444,
+    "sharpe": 0.926928283081118,
+    "calmar": 0.8245004520849238,
     "n_trades": 36
    },
    "HYBRID": {
     "total_return": 0.06701878999331856,
     "max_dd": 0.034995532145422385,
-    "sharpe": 0.8331881563287942,
-    "calmar": 0.6254454291467875,
+    "sharpe": 0.8328074431770734,
+    "calmar": 0.6248678041863635,
     "n_trades": 41
    },
    "C": {
-    "total_return": 0.00022637961069738033,
-    "max_dd": 0.04504623054381021,
-    "sharpe": 0.015585991417542864,
-    "calmar": 0.0016772725349319434,
+    "total_return": 0.001799953605373883,
+    "max_dd": 0.046132789667988484,
+    "sharpe": 0.03639604125840873,
+    "calmar": 0.013003247418759144,
     "n_trades": 51
    },
    "BH": {
-    "total_return": 0.1334885880087211,
+    "total_return": 0.14614267589132468,
     "max_dd": 0.6728209738331451,
-    "sharpe": 0.32906414387164007,
-    "calmar": 0.06347793294756676,
+    "sharpe": 0.33658363958315646,
+    "calmar": 0.06916666233661117,
     "n_trades": 1
    },
    "EMA": {
-    "total_return": 1.515410677237778,
+    "total_return": 1.503879619348286,
     "max_dd": 0.38939518012585905,
-    "sharpe": 0.9432396989730907,
-    "calmar": 0.9259221195120001,
+    "sharpe": 0.9391210039659308,
+    "calmar": 0.9195914645554418,
     "n_trades": 36
    }
   },
   "random": {
    "runs": 100,
-   "sharpe_mean": -0.12218299273185544,
-   "calmar_mean": 0.04153208770503009
+   "sharpe_mean": -0.22646062992568416,
+   "calmar_mean": -0.015745792340587678
   }
  },
  "schema_version": 1
