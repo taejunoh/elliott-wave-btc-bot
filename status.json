@@ -1,20 +1,20 @@
 {
   "v": 1,
-  "generated": "2027-01-01T17:16:24Z",
-  "last_sample_ts": "2027-01-01T17:16:24Z",
-  "last_funding_time": "2027-01-01T17:00:00Z",
+  "generated": "2027-01-01T18:18:12Z",
+  "last_sample_ts": "2027-01-01T18:18:12Z",
+  "last_funding_time": "2027-01-01T18:00:00Z",
   "window": {
     "t0": "2026-12-13T00:00:00Z",
     "t_end": "2027-06-11T00:00:00Z",
     "state": "open"
   },
   "window_to_date": {
-    "open": 470,
-    "official": 469,
+    "open": 471,
+    "official": 470,
     "proxy": 1,
     "unfilled": 0
   },
-  "proxy_median_abs_error": 1.2503043357056113e-06,
+  "proxy_median_abs_error": 1.2487465591227652e-06,
   "proxy_counts": true,
   "gaps": [
     {
